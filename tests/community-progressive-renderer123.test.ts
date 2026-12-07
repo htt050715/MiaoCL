@@ -124,7 +124,7 @@ test('123 a failed new Start cannot submit a retained old cursor, and exposes fa
 test('123 session history independently clones query, visible prefix, phase, cursor and remaining discovery', async () => {
   clearCommunitySession()
   const saved = { query, tab: 'browse' as const, favoriteSearch: '', versionInput: '1.20.1', results: [item('kept')], searched: true,
-    error: '', offset: 1, hasMore: true, page: 1, total: 7, warnings: [], scrollTop: 456, topKeyword: '', interrupted: true,
+    error: '', offset: 1, hasMore: true, page: 1, total: 7, warnings: [], scrollTop: 456, interrupted: true,
     progressive: { snapshot: snapshot('route', 3, { phase: 'enriching', discoveryHasMore: true }), paused: true } }
   saveCommunitySession(saved)
   saved.results[0].title = 'outside mutation'; saved.progressive.snapshot.phase = 'failed'

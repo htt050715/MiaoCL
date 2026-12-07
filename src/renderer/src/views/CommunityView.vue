@@ -216,7 +216,7 @@ const listCard = ref<HTMLElement | null>(null)
 let searchGeneration = 0
 let disposed = false
 onBeforeUnmount(() => {
-  saveCommunitySession({ query: { ...query }, tab: communityTab.value, favoriteSearch: favoriteSearch.value, versionInput: versionInput.value, results: results.value, searched: searched.value, error: loadError.value, offset: offset.value, hasMore: hasMore.value, page: currentPage.value, total: totalResults.value, warnings: searchWarnings.value, scrollTop: document.querySelector<HTMLElement>('.content')?.scrollTop ?? 0, topKeyword: store.searchKeyword, interrupted: loading.value || loadingMore.value, progressiveSnapshot: progressiveState.value.snapshot })
+  saveCommunitySession({ query: { ...query }, tab: communityTab.value, favoriteSearch: favoriteSearch.value, versionInput: versionInput.value, results: results.value, searched: searched.value, error: loadError.value, offset: offset.value, hasMore: hasMore.value, page: currentPage.value, total: totalResults.value, warnings: searchWarnings.value, scrollTop: document.querySelector<HTMLElement>('.content')?.scrollTop ?? 0, interrupted: loading.value || loadingMore.value, progressiveSnapshot: progressiveState.value.snapshot })
   progressiveSearch.dispose()
   disposed = true; searchGeneration++; fileGeneration++; openGeneration++
 })
@@ -312,7 +312,7 @@ onMounted(() => {
     if (el) moreObserver?.observe(el)
   }, { immediate: true })
 })
-onUnmounted(() => { moreObserver?.disconnect(); searchGeneration++; fileGeneration++; if (topSearchTimer) clearTimeout(topSearchTimer) })
+onUnmounted(() => { moreObserver?.disconnect(); searchGeneration++; fileGeneration++ })
 function useCurrentInstance() {
   query.mcVersion = currentInstance.value?.mcVersion === '未知' ? '' : currentInstance.value?.mcVersion ?? ''
   query.loader = currentInstance.value?.loader ?? ''
@@ -350,8 +350,7 @@ function onReset() {
 
 onMounted(async () => {
   // A route-local snapshot keeps the query, loaded pages and scroll without retaining DOM.
-  const newKeyword = store.searchKeyword.trim()
-  if (!previousSession || (newKeyword && newKeyword !== previousSession.topKeyword.trim())) { query.keyword = newKeyword; void doSearch(true) }
+  if (!previousSession) void doSearch(true)
   else {
     const saved = previousSession.progressiveSnapshot
     if (saved && communityQueryKey(saved.query) === communityQueryKey({ ...query, keyword: query.keyword.trim(), offset: 0, limit: PAGE_SIZE })) progressiveSearch.restore(saved)
@@ -361,19 +360,6 @@ onMounted(async () => {
     if (previousSession.interrupted) loadError.value = '上次查询在离开页面时中断，已保留原结果；请重试。'
   }
 })
-
-// ---------------- 顶栏搜索联动：顶栏输入防抖驱动社区搜索 ----------------
-let topSearchTimer: ReturnType<typeof setTimeout> | null = null
-watch(
-  () => store.searchKeyword,
-  (kw) => {
-    if (topSearchTimer) clearTimeout(topSearchTimer)
-    topSearchTimer = setTimeout(() => {
-      if (communityTab.value === 'favorites') favoriteSearch.value = kw.trim()
-      else { query.keyword = kw.trim(); void doSearch(true) }
-    }, 400)
-  }
-)
 
 // ---------------- 列表展示 ----------------
 /** 图标加载失败的项目（显示首字母占位） */

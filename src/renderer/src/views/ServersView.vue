@@ -346,7 +346,8 @@ const pingOf = (s: ServerEntry): ServerPingResult | null =>
   pings[s.id] && pings[s.id] !== 'loading' ? (pings[s.id] as ServerPingResult) : null
 
 // ---------------- 顶栏搜索联动（过滤名称/地址/MOTD） ----------------
-const keyword = computed(() => store.searchKeyword.trim().toLowerCase())
+const serverSearch = ref('')
+const keyword = computed(() => serverSearch.value.trim().toLowerCase())
 const filteredServers = computed(() =>
   (keyword.value
     ? servers.value.filter((s) => {
@@ -384,7 +385,7 @@ async function copyAddress(s: ServerEntry) {
       <button data-ui="ServersView:c8a77fb10c66" class="btn btn-gold" :disabled="loading" @click="openAdd()"><span data-ui="ServersView:12718dc300bd" aria-hidden="true">＋</span> 添加服务器</button>
     </header>
     <div data-ui="ServersView:eee6f822ac69" class="server-toolbar">
-      <label data-ui="ServersView:fd69834ac923" class="server-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input data-ui="ServersView:3445c173cb2a" v-model="store.searchKeyword" type="search" placeholder="搜索名称、地址或服务器介绍" aria-label="搜索服务器" /></label>
+      <label data-ui="ServersView:fd69834ac923" class="server-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input data-ui="ServersView:3445c173cb2a" v-model="serverSearch" type="search" placeholder="搜索名称、地址或服务器介绍" aria-label="搜索服务器" /></label>
       <div data-ui="ServersView:1b941bebf470" class="connection-actions"><button data-ui="ServersView:d1988c769077" class="btn btn-ghost" :disabled="refreshing || loading || !servers.length" @click="pingAll">{{ refreshing ? '刷新中…' : '刷新状态' }}</button><button data-ui="ServersView:976ee42760fa" class="btn btn-ghost" :disabled="loading || !!bindingId || launchBusy" @click="syncNow">{{ loading ? '同步中…' : '同步游戏列表' }}</button><button data-ui="ServersView:6701e62ae081" class="btn btn-ghost" :disabled="!servers.length || loading" @click="toggleSelectMode">{{ selectMode ? '退出多选' : '批量管理' }}</button></div>
     </div>
     <p data-ui="ServersView:de3efa1d5d8c" v-if="loadError" class="connection-error" role="alert">{{ loadError }} <button data-ui="ServersView:99e827f2934b" class="btn btn-ghost" @click="load">重试</button></p>
@@ -394,7 +395,7 @@ async function copyAddress(s: ServerEntry) {
     <div data-ui="ServersView:0c74b7b7657d" v-else-if="!servers.length && !loadError" class="connection-panel connection-empty">
       <span data-ui="ServersView:ace2288ec1cd" class="connection-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="8" rx="2"/><rect x="3" y="13" width="18" height="8" rx="2"/><path d="M7 7h2m-2 10h2"/></svg></span><h3>下一站，去哪个世界？</h3><p>添加好友的服务器地址，或同步游戏内的收藏。关联实例后即可快速进入。</p><button data-ui="ServersView:425560590e46" class="btn btn-gold" @click="openAdd()">添加第一个服务器</button>
     </div>
-    <div data-ui="ServersView:18026edb487f" v-else-if="!filteredServers.length && !loadError" class="connection-panel connection-empty"><h3>没有找到匹配的服务器</h3><p>试试其他名称、地址或关键词。</p><button data-ui="ServersView:9d3cfed9a775" class="btn btn-ghost" @click="store.searchKeyword = ''">清除搜索</button></div>
+    <div data-ui="ServersView:18026edb487f" v-else-if="!filteredServers.length && !loadError" class="connection-panel connection-empty"><h3>没有找到匹配的服务器</h3><p>试试其他名称、地址或关键词。</p><button data-ui="ServersView:9d3cfed9a775" class="btn btn-ghost" @click="serverSearch = ''">清除搜索</button></div>
     <div data-ui="ServersView:327a59a2e7d9" v-else-if="servers.length" class="server-workspace" :inert="loading || !!loadError">
       <section data-ui="ServersView:9f97ae2c334b" class="server-list" aria-label="服务器列表">
         <ServerListItem v-for="s in filteredServers" :key="s.id" :server="s" :ping="pingOf(s)" :pending="pings[s.id] === 'loading'" :active="activeServer?.id === s.id" :select-mode="selectMode" :checked="selected.has(s.id)" :address-revealed="addressRevealed(s)" @address="toggleAddress(s)" @favorite="toggleFavorite(s)" @select="activeId = s.id" @toggle="toggleSelect(s.id)" @connect="onCardDblClick(s)" />

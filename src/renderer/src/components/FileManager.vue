@@ -130,7 +130,7 @@ async function copyPath() {
 // ---------------- 顶栏搜索联动（过滤文件名） ----------------
 const batchResults=ref<ModOperationResult[]>([]),catalogError=ref('')
 const localSearch=ref(''),modFilter=ref('all'),sortBy=ref('name'),catalog=ref<Record<string,ManagedMod>>({}),selection=ref(new Set<string>()),batchBusy=ref(false),switchFile=ref('')
-const keyword = computed(() => (localSearch.value||store.searchKeyword).trim().toLowerCase())
+const keyword = computed(() => localSearch.value.trim().toLowerCase())
 const filtered = computed(() => {
  const rows=entries.value.filter(e=>(!keyword.value||(e.name+' '+(catalog.value[e.name]?.name||'')).toLowerCase().includes(keyword.value))&&(props.rel!=='mods'||modFilter.value==='all'||modFilter.value==='enabled'&&/\.jar$/i.test(e.name)||modFilter.value==='disabled'&&/\.jar\.disabled$/i.test(e.name)||modFilter.value==='locked'&&catalog.value[e.name]?.locked))
  return rows.sort((a,b)=>sortBy.value==='date'?b.mtime-a.mtime:sortBy.value==='size'?b.size-a.size:a.name.localeCompare(b.name,'zh-CN',{numeric:true}))

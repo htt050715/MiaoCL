@@ -14,7 +14,7 @@ import { prepareModInstall, executeModPlan } from '../src/main/core/modInstallPl
 import type { CommunityFile, CommunityQuery, InstalledVersion } from '../src/shared/types'
 
 test('community session retains full filters, loaded pages and scroll; snapshots do not retain reactive proxies', () => {
-  const value = reactive<CommunitySession>({ query: { keyword: '机械动力', kind: 'mod', source: 'curseforge', mcVersion: '1.20.1', loader: 'forge', sort: 'downloads' }, tab: 'browse', favoriteSearch: '玉', versionInput: '1.20.1', results: [{ source: 'curseforge', projectId: '1', slug: 'create', title: '机械动力', description: '', downloads: 1, iconUrl: '', author: '' }], searched: true, error: '', offset: 60, hasMore: true, page: 3, total: 82, warnings: ['查询别名'], scrollTop: 634, topKeyword: '', interrupted: false })
+  const value = reactive<CommunitySession>({ query: { keyword: '机械动力', kind: 'mod', source: 'curseforge', mcVersion: '1.20.1', loader: 'forge', sort: 'downloads' }, tab: 'browse', favoriteSearch: '玉', versionInput: '1.20.1', results: [{ source: 'curseforge', projectId: '1', slug: 'create', title: '机械动力', description: '', downloads: 1, iconUrl: '', author: '' }], searched: true, error: '', offset: 60, hasMore: true, page: 3, total: 82, warnings: ['查询别名'], scrollTop: 634, interrupted: false })
   clearCommunitySession(); saveCommunitySession(value)
   value.query.keyword = '其他'; value.results[0].title = '其他'
   const first = readCommunitySession()!

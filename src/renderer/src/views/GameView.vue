@@ -125,7 +125,11 @@ let catalogTimer: ReturnType<typeof setInterval> | undefined
 
 /** Each visit starts with local instances; remote metadata is loaded only on demand. */
 const tab = ref<'download' | 'installed'>('installed')
-watch(tab, value => { if (value === 'download') void load() })
+const versionSearch = ref('')
+watch(tab, value => {
+  if (value === 'download') void load()
+  else versionSearch.value = ''
+})
 
 // ---------------- Tab 滑动指示块（版本下载 ⇄ 已安装 平滑滑动，与导航水滴同款弹簧动效） ----------------
 const gameTabs = ref<HTMLElement | null>(null)
@@ -368,7 +372,7 @@ onMounted(() => {
   void loadFolderState()
 })
 
-// ---------------- 搜索与筛选（搜索框联动顶栏 store.searchKeyword） ----------------
+// ---------------- 版本下载搜索与筛选 ----------------
 type TypeFilter = 'all' | 'release' | 'snapshot' | 'old'
 const typeFilter = ref<TypeFilter>('release')
 
@@ -390,7 +394,7 @@ const typeText: Record<RemoteVersion['type'], string> = {
 const typeTagClass = (t: RemoteVersion['type']) =>
   t === 'release' ? 'tag-gold' : t === 'snapshot' ? 'tag-cyan' : ''
 
-const keyword = computed(() => store.searchKeyword.trim().toLowerCase())
+const keyword = computed(() => versionSearch.value.trim().toLowerCase())
 
 /** ETA 由主进程基于字节速度指数平滑；未知总量/暂停时不伪造。 */
 function progressEta(id: string) {
@@ -1064,7 +1068,7 @@ async function confirmIsolation() {
           <circle cx="11" cy="11" r="7" />
           <path d="m21 21-4.3-4.3" />
         </svg>
-        <input v-model="store.searchKeyword" placeholder="搜索版本号…" />
+        <input v-model="versionSearch" placeholder="搜索版本号…" @keydown.esc.stop="versionSearch = ''" />
       </div>
 
       <div class="filter-capsules">
