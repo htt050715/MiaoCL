@@ -7,7 +7,7 @@ import { safePath, safeRelative, copyVerified, scanFiles, type BackupProgress } 
 import { instanceBackups } from './changeProtection'
 import { instanceDirectoryState } from './instances'
 import { listAllInstalled, readVersionJson, resolveVersionChain, clientJarPath, type VersionJson } from './versions'
-import { withGameFolder, registerVersionFolder } from './paths'
+import { withGameFolder, registerVersionFolder, versionJsonPath } from './paths'
 import { samePath } from './folderPaths'
 import { getSettings } from './settings'
 import { getRunningVersionIds } from './launch'
@@ -48,8 +48,26 @@ export async function playerRoots(dir:string,id:string,saves=true,screenshots=fa
 export async function centerOverview(target:InstanceTarget):Promise<InstanceOverview>{
   const c=centerTarget(target),meta=withGameFolder(c.folder,()=>resolveInstanceMetadata(c.json,id=>{try{return readVersionJson(id)}catch{return undefined}}))
   let running=false;try{await assertInstanceIdle(c.dir)}catch{running=true}
-  return {target:c.target,directory:c.dir,shared:!c.state.isolated,name:target.id,mcVersion:meta.mcVersion,loader:meta.loader,running,roots:await playerRoots(c.dir,target.id,true,true)}
+  return {target:c.target,directory:c.dir,shared:!c.state.isolated,name:target.id,mcVersion:meta.mcVersion,loader:meta.loader,running,jvmArgs:typeof c.json._jvmArgs === 'string' ? c.json._jvmArgs : undefined,roots:await playerRoots(c.dir,target.id,true,true)}
 }
+export function setInstanceJvmArgs(target: InstanceTarget, value: string | null): void {
+  if (value !== null && (typeof value !== 'string' || value.includes('\0'))) {
+    throw new Error('JVM 参数格式无效')
+  }
+  const instance = centerTarget(target)
+  const file = withGameFolder(instance.folder, () => versionJsonPath(instance.target.id))
+  if (path.relative(file, fs.realpathSync.native(file)) !== '') throw new Error('版本文件不能使用符号链接')
+  if (value === null) delete instance.json._jvmArgs
+  else instance.json._jvmArgs = value
+  const temporary = file + '.' + crypto.randomUUID() + '.tmp'
+  try {
+    fs.writeFileSync(temporary, JSON.stringify(instance.json, null, 2), { flag: 'wx' })
+    fs.renameSync(temporary, file)
+  } finally {
+    fs.rmSync(temporary, { force: true })
+  }
+}
+
 function selfContained(c:ReturnType<typeof centerTarget>,id:string):{json:VersionJson;jar:string}{
   return withGameFolder(c.folder,()=>{
     const {merged,baseId}=resolveVersionChain(c.target.id)

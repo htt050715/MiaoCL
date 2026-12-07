@@ -718,6 +718,7 @@ export interface LaunchState {
 // ---------------- IPC 通道（invoke: 前端 await 调用） ----------------
 export const IPC = {
   centerOverview: 'center:overview',
+  centerSetJvmArgs: 'center:setJvmArgs',
   centerWorlds: 'center:worlds',
   centerScreenshots: 'center:screenshots',
   centerBackups: 'center:backups',

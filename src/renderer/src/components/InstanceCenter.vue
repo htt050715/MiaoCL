@@ -13,6 +13,27 @@ const tab=ref(instanceCenter.tab),busy=ref(false),loading=ref(true),error=ref(''
 const worlds=ref<InstanceWorld[]>([]),backups=ref<BackupManifest[]>([]),shots=ref<InstanceScreenshot[]>([]),shotTotal=ref(0),page=ref(0),search=ref(''),lightbox=ref(-1)
 const findings=ref<DiagnosticFinding[]>([]),java=ref<JavaInfo[]>([]),javaPath=ref(''),planId=ref(''),session=ref('')
 const copyingError=ref(false)
+const inheritJvmArgs = ref(true)
+const jvmArgs = ref('')
+const savingJvmArgs = ref(false)
+const jvmError = ref('')
+const jvmValue = computed(() => inheritJvmArgs.value ? null : jvmArgs.value)
+
+async function saveJvmArgs() {
+  if (savingJvmArgs.value || !overview.value) return
+  savingJvmArgs.value = true
+  jvmError.value = ''
+  const value = jvmValue.value
+  try {
+    await invoke(IPC.centerSetJvmArgs, target, value)
+    overview.value.jvmArgs = value ?? undefined
+    toast('JVM 参数已保存，下次启动生效', 'success')
+  } catch (error) {
+    jvmError.value = errText(error)
+  } finally {
+    savingJvmArgs.value = false
+  }
+}
 async function copyDiagnosticError(){
  if(copyingError.value)return
  copyingError.value=true
@@ -34,7 +55,12 @@ const invoke=<T,>(channel:string,...args:unknown[])=>window.kamucl.invoke(channe
 const formatDate=(v:string|number|undefined)=>v?new Date(v).toLocaleString():'未知'
 const size=(bytes:number)=>bytes>=1024**3?(bytes/1024**3).toFixed(1)+' GB':(bytes/1024**2).toFixed(1)+' MB'
 async function refresh(){loading.value=true;error.value='';try{
- overview.value=await invoke(IPC.centerOverview,target)
+ const result = await invoke<InstanceOverview>(IPC.centerOverview, target)
+ if (!overview.value) {
+   inheritJvmArgs.value = result.jvmArgs === undefined
+   jvmArgs.value = result.jvmArgs ?? store.settings?.jvmArgs ?? ''
+ }
+ overview.value = result
  if(tab.value==='worlds')worlds.value=await invoke(IPC.centerWorlds,target)
  if(tab.value==='backups')backups.value=await invoke(IPC.centerBackups,target)
  if(tab.value==='screenshots'){const r=await invoke<{total:number;items:InstanceScreenshot[]}>(IPC.centerScreenshots,target,page.value);shots.value=r.items;shotTotal.value=r.total}
@@ -66,6 +92,16 @@ onUnmounted(()=>{document.removeEventListener('keydown',key,true);previousFocus?
      <template v-else-if="tab==='overview'">
       <div class="ic-summary" data-ui="instance-center:overview"><div><h3>你的游戏，独立管理</h3><p class="ic-path">{{overview?.directory}}</p></div><button class="btn btn-ghost" @click="perform(()=>invoke(IPC.centerFile,target,'directory',''))">打开目录</button></div>
       <div class="ic-grid"><button class="ic-card" @click="navigate('mods')"><strong>模组管理 →</strong><span>版本、启停与兼容性</span></button><button class="ic-card" @click="navigate('packs')"><strong>资源包 →</strong><span>管理材质与界面资源</span></button><button class="ic-card" @click="navigate('shaders')"><strong>光影包 →</strong><span>管理游戏光影</span></button><button class="ic-card" @click="navigate('game')"><strong>版本设置 →</strong><span>Java、窗口与隔离设置</span></button></div>
+      <form v-if="overview" class="ic-card" data-ui="instance-center:jvm" @submit.prevent="saveJvmArgs">
+        <h3>JVM 参数</h3>
+        <p id="ic-jvm-hint">自定义参数仅用于此实例。留空时只使用启动器和游戏版本自带的参数。修改在下次启动生效。</p>
+        <div class="ic-tools">
+          <label><input v-model="inheritJvmArgs" type="checkbox" :disabled="savingJvmArgs" /> 跟随全局</label>
+          <input :value="inheritJvmArgs ? store.settings?.jvmArgs ?? '' : jvmArgs" @input="jvmArgs = ($event.target as HTMLInputElement).value" class="input mono" aria-label="实例 JVM 参数" aria-describedby="ic-jvm-hint" spellcheck="false" :disabled="inheritJvmArgs || savingJvmArgs" :placeholder="inheritJvmArgs ? '当前使用全局 JVM 参数' : '例如 -XX:MaxGCPauseMillis=150'" />
+          <button class="btn btn-gold" type="submit" :disabled="savingJvmArgs || jvmValue === (overview.jvmArgs ?? null)">{{ savingJvmArgs ? '保存中…' : '保存 JVM 参数' }}</button>
+        </div>
+        <p v-if="jvmError" class="ic-error" role="alert">{{ jvmError }}</p>
+      </form>
       <div class="ic-card"><h3>复制一个独立实例</h3><p>保留模组、配置与锁定状态，原实例保持完整。可在副本里尝试新的模组组合。</p><button class="btn btn-gold" :disabled="busy||overview?.running" @click="name=target.id+'-副本';form='clone'">复制实例</button></div>
      </template>
      <template v-else-if="tab==='worlds'">

@@ -272,9 +272,9 @@ function resolveChain(id: string): { merged: VersionJson; baseId: string } {
 }
 
 /** 按空格拆分用户 JVM 参数，支持简单双引号 */
-function splitArgs(s: string): string[] {
-  if (!s.trim()) return []
-  return (s.match(/"[^"]*"|[^\s"]+/g) ?? []).map((x) => x.replace(/^"|"$/g, ''))
+export function userJvmArguments(instance: VersionJson, globalArgs: string): string[] {
+  const value = typeof instance._jvmArgs === 'string' ? instance._jvmArgs : globalArgs
+  return (value.match(/(?:[^\s"]+|"[^"]*")+/g) ?? []).map(argument => argument.replaceAll('"', ''))
 }
 
 /** 把子进程输出按行切分转发 */
@@ -716,7 +716,7 @@ async function launchOwned(
     ...externalAuthArgs,
     // 版本 json 自带的 JVM 参数（forge 的 -p ${classpath} 等依赖它）
     ...jsonJvmArgs,
-    ...splitArgs(settings.jvmArgs)
+    ...userJvmArguments(instanceConfig, settings.jvmArgs)
   ]
 
   // e2) 实例覆盖 > 全局设置。全屏不混入窗口尺寸；最大化使用当前显示器工作区。

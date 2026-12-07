@@ -20,6 +20,7 @@ export function registerInstanceCenterIpc(getWin:()=>BrowserWindow|null){
   finally{finishTask(t.id)}
  }
  ipcMain.handle(IPC.centerOverview,(_e,t:InstanceTarget)=>center.centerOverview(t))
+ ipcMain.handle(IPC.centerSetJvmArgs, (_e, target: InstanceTarget, value: string | null) => center.setInstanceJvmArgs(target, value))
  ipcMain.handle(IPC.centerWorlds,(_e,t:InstanceTarget)=>center.centerWorlds(t))
  ipcMain.handle(IPC.centerScreenshots,(_e,t:InstanceTarget,page:number)=>center.centerScreenshots(t,page))
  ipcMain.handle(IPC.centerBackups,(_e,t:InstanceTarget)=>instanceBackups(center.centerTarget(t).dir).list())

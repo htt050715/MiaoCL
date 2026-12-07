@@ -20,6 +20,7 @@ const versions = ['26.2-Fabric 0.19.5', '1.21.11-NeoForge Adventures', '1.21.10-
 let draft=null;const files=Array.from({length:240},(_,i)=>({name:String(i).padStart(4,'0')+'.jar'+(i%3===0?'.disabled':''),size:(i+1)*1024,isDir:false,mtime:Date.now()-i*10000}));const locks=new Set(['0002.jar']);let failManifest=false;let migrationResolve;
 let settings = { gameDir: folder, activeFolder: folder, folders: [{ path: folder, name: '我的游戏', isDefault: true }], javaPath: '', javaAuto: true, javaCustom: [], javaHidden: [], memoryMB: 4096, memoryAuto: true, jvmArgs: '', resolution: { width: 854, height: 480, mode: 'windowed' }, mirror: 'bmclapi', theme: 'blue-white', custom: types.DEFAULT_CUSTOM_THEME, disabledFeatures: [], favoriteVersions: [], homeLayout: types.DEFAULT_HOME_LAYOUT, background: types.DEFAULT_BACKGROUND, launchThumbnail: types.DEFAULT_LAUNCH_THUMBNAIL, configVersion: 1 }
 const account = { id: 'fixture', type: 'offline', username: 'KaMuaMua', uuid: '00000000000000000000000000000000' }
+let jvmOverride
 const calls = [], errors = []
 const updateRelease = { version:'1.0.46', tag:'v1.0.46', publishedAt:'2026-09-10T14:04:00Z', assetSize:67616046, body:'KAMUCL v1.0.46\n\n- 修复：皮肤重命名后恢复默认名称的问题\n- 优化：默认配置的分组、数值输入和同步状态', assetUrl:'https://example.invalid/test.exe' }
 let vox={joinedAt:Date.now()-25000,state:'in_room',pending:false,room:{name:'测试房间',currentPlayers:2,maxPlayers:8},session:{state:'in_room',code:'ABCDEF',isHost:false},settings:{allowRelay:true},connection:{phase:'p2p',status:'failed',detail:'打洞重试中'},stages:{punch:{key:'punch',status:'retry',detail:'打洞重试中',ts:Date.now()-25000}}};let tcReady=false;const requests=[];
@@ -57,7 +58,8 @@ ipcMain.handle('design:invoke', (_event, channel, ...args) => {
     case 'mods:versionChoices': return {id:'choice',fileName:args[2],name:'识别模组',currentVersion:'1.0',mcVersion:'26.2',loader:'fabric',locked:true,files:[{fileId:'new',version:'2.0',fileName:'mod2.jar',date:'2026-09-11',size:1234}]};
     case 'mods:versionPlan': return {id:'plan',fileName:'0002.jar',target:{version:'2.0'},files:[{fileName:'mod2.jar',version:'2.0',dependency:false}],warnings:['此模组已锁定，本次切换需要确认'],changelog:'修复性能问题'};
     case 'mods:versionApply': return {ok:true};
-    case 'center:overview':return {target:{folder,id:versions[0].id},name:versions[0].id,directory:folder+'/versions/example',mcVersion:'26.2',loader:'fabric',running:false,shared:false,roots:['mods','config','options.txt','saves']};
+    case 'center:setJvmArgs': jvmOverride = args[1] ?? undefined; return undefined;
+    case 'center:overview':return {target:{folder,id:versions[0].id},name:versions[0].id,directory:folder+'/versions/example',mcVersion:'26.2',loader:'fabric',running:false,shared:false,roots:['mods','config','options.txt','saves'],jvmArgs:jvmOverride};
     case 'center:worlds':return Array.from({length:42},(_,i)=>({id:'world-'+i,name:'生存世界 '+i,version:'1.21.1',mode:'生存',lastPlayed:Date.now()-i*10000}));
     case 'center:backups':return Array.from({length:20},(_,i)=>({id:'backup-'+i,createdAt:new Date().toISOString(),title:i?'模组版本修改前':'实例手动备份',automatic:i>0,metadata:{type:'instance'},files:[{path:'mods/test.jar',size:12000000}],roots:['mods']}));
     case 'center:screenshots':return {total:48,items:Array.from({length:24},(_,i)=>({id:'screenshot-'+(i+args[1]*24)+'.png',date:Date.now(),image:nativeImage.createFromBitmap(Buffer.alloc(64*36*4,180),{width:64,height:36}).toDataURL()}))};
@@ -97,7 +99,18 @@ app.whenReady().then(async()=>{
 
 
 
- await nav('game');{await run("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('已安装')).click()");await wait(400)};await click('管理实例');assert(await run("!!document.querySelector('.ic')"));await shot('center-overview-light');await click('复制实例');assert(await run("!!document.querySelector('.ic-dialog')"));await shot('center-clone');await run("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");await wait(100);assert.equal(await run("!!document.querySelector('.ic-dialog')"),false);assert(await run("!!document.querySelector('.ic')"));
+ await nav('game');{await run("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('已安装')).click()");await wait(400)};await run("document.querySelector('.instance-more').click()");await click('实例设置与详情');assert(await run("!!document.querySelector('.ic')"));
+ const jvmInput = '[aria-label="实例 JVM 参数"]';
+ const toggleJvm = () => run("document.querySelector('[data-ui=\"instance-center:jvm\"] input[type=checkbox]').click()");
+ assert.equal(await run('document.querySelector('+JSON.stringify(jvmInput)+').disabled'), true);
+ await toggleJvm();
+ await run('(()=>{const input=document.querySelector('+JSON.stringify(jvmInput)+');input.value="-Dinstance=ui-test";input.dispatchEvent(new Event("input", {bubbles:true}))})()');
+ await click('保存 JVM 参数');
+ assert.deepEqual(requests.filter(r=>r.channel==='center:setJvmArgs').at(-1).args, [{folder, id:versions[0].id}, '-Dinstance=ui-test']);
+ await shot('center-overview-light');
+ await toggleJvm(); await click('保存 JVM 参数');
+ assert.equal(requests.filter(r=>r.channel==='center:setJvmArgs').at(-1).args[1], null);
+ await click('复制实例');assert(await run("!!document.querySelector('.ic-dialog')"));await shot('center-clone');await run("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");await wait(100);assert.equal(await run("!!document.querySelector('.ic-dialog')"),false);assert(await run("!!document.querySelector('.ic')"));
  await click('存档');assert.equal(await run("document.querySelectorAll('.ic-row').length"),42);assert(await run("(()=>{const c=document.querySelector('.ic-content');c.scrollTop=500;return c.scrollTop>0})()"));await shot('center-worlds');await click('备份');await shot('center-backups');await click('恢复…');await shot('center-restore');await run("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");await click("截图");assert.equal(await run("document.querySelectorAll('.ic-shot').length"),24);await run("document.querySelector('.ic-shot').click()");await wait(250);assert.equal(await run("document.querySelector('.ic-lightbox img').naturalWidth"),640);await shot("center-screenshots");await click("下一张");await click("另存为");assert(requests.some(r=>r.channel==="center:file"&&r.args[1]==="screenshot"&&r.args[3]===true));await run("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");await click("下一页");assert(await run("document.querySelector('.ic-shot span').textContent.includes('24')"));await click("诊断");await click('开始检查');await shot('center-diagnostics');assert.equal(await run("document.querySelectorAll('.ic pre').length"),2);
  await run("document.documentElement.style.setProperty('--card-solid','#182326');document.documentElement.style.setProperty('--text','#edf7f5');document.documentElement.style.setProperty('--card','#223034');document.documentElement.style.setProperty('--bg','#111b1e')");await shot('center-dark');win.setSize(820,720);await wait(350);await shot('center-narrow');assert(await run("(()=>{const e=document.querySelector('.ic-content');return e.scrollWidth<=e.clientWidth+1})()"));await run("document.querySelector('[aria-label=\"关闭实例管理\"]').click()");assert.equal(await run("!!document.querySelector('.ic')"),false);assert.equal(calls.includes('game:launch'),false);assert.equal(errors.length,0,errors.join('\n'));console.log('PASS instance center production interactions: '+root);win.destroy();app.quit()
 }).catch(e=>{console.error(e);app.exit(1)})

@@ -145,3 +145,39 @@ test('live games survive launcher reopening and parallel game records cannot ove
     j.clearHistory(); assert.equal(j.list().length, 0)
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
 })
+
+
+test('JVM options are stored per instance and an empty override does not inherit global options', async () => {
+  const root = temp(), runtime = await versionInstallHarness(root)
+  try {
+    const settings = runtime.getSettings()
+    const folders = [settings.gameDir, path.join(root, 'second')]
+    settings.folders = folders.map((folder, i) => ({ path: folder, name: String(i), isDefault: i === 0 }))
+    settings.jvmArgs = '-Dprofile=global'
+    const files = folders.map(folder => {
+      const dir = path.join(folder, 'versions', 'same')
+      fs.mkdirSync(dir, { recursive: true })
+      const file = path.join(dir, 'same.json')
+      fs.writeFileSync(file, JSON.stringify({ id: 'same', _gameDir: true, _mcVersion: '1.20.1' }))
+      return file
+    })
+    const target = { id: 'same', folder: folders[1] }
+    const options = (idx: number) => runtime.userJvmArguments(JSON.parse(fs.readFileSync(files[idx], 'utf8')), settings.jvmArgs)
+    assert.deepEqual(options(0), ['-Dprofile=global'])
+    runtime.setInstanceJvmArgs(target, '-Dprofile="Java 8" -Xmx4G')
+    assert.deepEqual(options(1), ['-Dprofile=Java 8', '-Xmx4G'])
+    assert.deepEqual(options(0), ['-Dprofile=global'])
+    assert.equal(JSON.parse(fs.readFileSync(files[1], 'utf8'))._gameDir, true)
+    assert.throws(() => runtime.setInstanceJvmArgs(target, 'invalid\0value'), /格式无效/)
+    assert.throws(() => runtime.setInstanceJvmArgs({ ...target, folder: root }, '-Xmx1G'), /尚未登记/)
+    runtime.setInstanceJvmArgs(target, '')
+    assert.deepEqual(options(1), [])
+    runtime.setInstanceJvmArgs(target, null)
+    assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(files[1], 'utf8')), '_jvmArgs'), false)
+    assert.deepEqual(options(1), ['-Dprofile=global'])
+  } finally {
+    await runtime.closeHttpClient()
+    assert(path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep + 'kamucl-reliability-'))
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
