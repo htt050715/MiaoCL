@@ -277,6 +277,18 @@ export function userJvmArguments(instance: VersionJson, globalArgs: string): str
   return (value.match(/(?:[^\s"]+|"[^"]*")+/g) ?? []).map(argument => argument.replaceAll('"', ''))
 }
 
+export function gameJvmMemoryArguments(maxHeapMB: number, javaMajor: number, explicitArgs: string[]): string[] {
+  // Let Java choose the initial heap. Explicit version and user options are appended later.
+  const args = [`-Xmx${maxHeapMB}M`]
+  const collector = /^-XX:[+-]Use(?:Serial|Parallel|ParallelOld|ConcMarkSweep|ParNew|G1|Z|Shenandoah|Epsilon)GC$/
+  if (explicitArgs.some(arg => collector.test(arg))) return args
+
+  args.push('-XX:+UseG1GC', '-XX:+ParallelRefProcEnabled', '-XX:MaxGCPauseMillis=200')
+  // On supported modern JVMs, let G1 reclaim unused committed heap during quiet periods.
+  if (javaMajor >= 17) args.push('-XX:G1PeriodicGCInterval=30000')
+  return args
+}
+
 /** 把子进程输出按行切分转发 */
 function makeLinePusher(sendLog: SendLog): (chunk: Buffer) => void {
   let buf = ''
@@ -458,7 +470,7 @@ async function launchOwned(
     try { launchSignal.throwIfAborted(); const result = await work(); launchSignal.throwIfAborted(); return result }
     finally { log(`[KAMUCL] 启动准备 · ${stage}：${Date.now() - started}ms`) }
   }
-  const [{ classpath, nativesPath, launchAssets }, [validAccount, externalAuthArgs], javaPath] = await waitForPreparation([
+  const [{ classpath, nativesPath, launchAssets }, [validAccount, externalAuthArgs], { javaPath, javaMajor }] = await waitForPreparation([
     () => timed('游戏文件与配置', async () => {
       emit({ stage: 'repair', progress: 0, text: '校验游戏本体完整性' })
       await ensureLaunchArtifact({ ...readVersionJson(baseId).downloads?.client, dest: clientJar }, settings.mirror,
@@ -614,7 +626,7 @@ async function launchOwned(
         throw new Error('所选 Java 版本或架构不适配：需要 Java ' + need + '+（64 位' + (requiredArch ? '，' + requiredArch : '') + '），请修改实例设置或开启自动管理')
       }
       await validateJavaRuntime(javaPath, javaInfo.major)
-      return javaPath
+      return { javaPath, javaMajor: javaInfo.major }
     })
   ])
 
@@ -700,12 +712,9 @@ async function launchOwned(
   // （用户实测命令行里 classpath 与 natives 参数成片重复）。仅在 json 缺失时补。
   const jsonHas = (prefix: string) => jsonJvmArgs.some((a) => a.startsWith(prefix))
   const jsonHasCp = jsonJvmArgs.some((a) => a === '-cp')
+  const userJvmArgs = userJvmArguments(instanceConfig, settings.jvmArgs)
   const jvmArgs: string[] = [
-    `-Xmx${mem}M`,
-    `-Xms${Math.min(mem, 1024)}M`,
-    '-XX:+UseG1GC',
-    '-XX:+ParallelRefProcEnabled',
-    '-XX:MaxGCPauseMillis=200',
+    ...gameJvmMemoryArguments(mem, javaMajor, [...jsonJvmArgs, ...userJvmArgs]),
     '-Dfile.encoding=UTF-8',
     // Modern LWJGL/GLFW must run on the Cocoa main thread; metadata normally
     // already supplies this flag. LWJGL 2 uses AWT and must not receive it.
@@ -716,7 +725,7 @@ async function launchOwned(
     ...externalAuthArgs,
     // 版本 json 自带的 JVM 参数（forge 的 -p ${classpath} 等依赖它）
     ...jsonJvmArgs,
-    ...userJvmArguments(instanceConfig, settings.jvmArgs)
+    ...userJvmArgs
   ]
 
   // e2) 实例覆盖 > 全局设置。全屏不混入窗口尺寸；最大化使用当前显示器工作区。

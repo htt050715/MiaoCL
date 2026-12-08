@@ -11,7 +11,7 @@ export async function versionInstallHarness(root: string, metadataFetch: typeof 
     stdin: {
       contents: `export { installVanilla, installVersion, readVersionJson, listInstalled, libraryTasks, resolvedLibraries, resolveVersionChain, launchLibraryFiles } from './src/main/core/versions';
         export { getSettings } from './src/main/core/settings';
-        export { userJvmArguments } from './src/main/core/launch';
+        export { gameJvmMemoryArguments, userJvmArguments } from './src/main/core/launch';
         export { setInstanceJvmArgs } from './src/main/core/instanceCenter';
         export { listFabricApiVersions } from './src/main/core/loaders';
         export { communityDownload, communitySearchPage, communityFiles } from './src/main/core/community';
@@ -36,6 +36,7 @@ export async function versionInstallHarness(root: string, metadataFetch: typeof 
     exported, exported.exports, metadataFetch
   )
   return exported.exports as {
+    gameJvmMemoryArguments: typeof import('../../src/main/core/launch').gameJvmMemoryArguments
     userJvmArguments: typeof import('../../src/main/core/launch').userJvmArguments
     setInstanceJvmArgs: typeof import('../../src/main/core/instanceCenter').setInstanceJvmArgs
     installVanilla: typeof import('../../src/main/core/versions').installVanilla

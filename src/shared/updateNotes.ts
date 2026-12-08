@@ -8,6 +8,7 @@ export interface UpdateNote {
 
 /** 按版本倒序；latest 为当前版本 */
 export const updateNotes: UpdateNote[] = [
+  {"version":"1.1.40","date":"2026-12-08 22:22","changes":["优化：Minecraft 启动时由 Java 决定初始堆大小，Java 17 及以上的默认 G1 可在空闲时回收多余堆内存","修复：实例或全局 JVM 参数指定垃圾回收器时，遵循所选回收器，支持在 Java 21 使用分代 ZGC"]},
   {"version":"1.1.39","date":"2026-12-07 21:18","changes":["新增：实例管理中心支持单独设置 JVM 参数，可跟随全局或为当前实例自定义，下次启动生效"]},
   {"version":"1.1.38","date":"2026-12-07 18:15","changes":["修复：离开版本下载或在搜索框按 Esc 后清除版本搜索，关键词只在各自页面生效"]},
   {"version":"1.1.37","date":"2026-12-07 17:10","changes":["修复：Forge 1.8.9 等旧版构建会按官方 Maven 元数据解析带分支后缀的下载地址","修复：旧版 Forge 安装器从内嵌配置和已校验的依赖生成实例，支持直接安装和导入整合包"]},
