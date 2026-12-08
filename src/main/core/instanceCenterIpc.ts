@@ -2,7 +2,7 @@ import { ipcMain, dialog, shell, type BrowserWindow } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
 import { IPC, IPC_EVENT, type ProgressEvent } from '../../shared/types'
-import type { InstanceTarget, InstanceOperation } from '../../shared/instanceCenter'
+import type { HeapProfile, InstanceTarget, InstanceOperation } from '../../shared/instanceCenter'
 import * as center from './instanceCenter'
 import { instanceBackups } from './changeProtection'
 import { safePath, exportTreeZip, type BackupProgress } from './backupStore'
@@ -20,7 +20,7 @@ export function registerInstanceCenterIpc(getWin:()=>BrowserWindow|null){
   finally{finishTask(t.id)}
  }
  ipcMain.handle(IPC.centerOverview,(_e,t:InstanceTarget)=>center.centerOverview(t))
- ipcMain.handle(IPC.centerSetJvmArgs, (_e, target: InstanceTarget, value: string | null) => center.setInstanceJvmArgs(target, value))
+ ipcMain.handle(IPC.centerSetJvmArgs, (_e, target: InstanceTarget, value: string | null, profile?: HeapProfile) => center.setInstanceJvmArgs(target, value, profile))
  ipcMain.handle(IPC.centerWorlds,(_e,t:InstanceTarget)=>center.centerWorlds(t))
  ipcMain.handle(IPC.centerScreenshots,(_e,t:InstanceTarget,page:number)=>center.centerScreenshots(t,page))
  ipcMain.handle(IPC.centerBackups,(_e,t:InstanceTarget)=>instanceBackups(center.centerTarget(t).dir).list())

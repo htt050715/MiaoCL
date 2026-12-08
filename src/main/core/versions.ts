@@ -131,6 +131,7 @@ export interface VersionJson {
   _resolution?: GameResolution
   /** Extra JVM options for this instance. Undefined inherits the global options. */
   _jvmArgs?: string
+  _heapProfile?: import('../../shared/instanceCenter').HeapProfile
   /** KAMUCL 自定义字段：自定义命名的原版实例记录其真实 MC 版本 id（修复/推断用） */
   _mcVersion?: string
   /** KAMUCL 自定义字段：实例图标（'mob:<内置id>' / 'file:<自定义文件名>'） */

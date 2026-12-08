@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { IPC, type JavaInfo, type WorldImportInfo } from '@shared/types'
-import type { BackupManifest, DiagnosticFinding, InstanceOperation, InstanceOverview, InstanceScreenshot, InstanceWorld } from '@shared/instanceCenter'
+import type { BackupManifest, DiagnosticFinding, HeapProfile, InstanceOperation, InstanceOverview, InstanceScreenshot, InstanceWorld } from '@shared/instanceCenter'
 import type { ModChangePlan } from '@shared/modManagement'
 import { instanceCenter } from '../instanceCenter'
 import { store, refreshInstalled, toast, openSettings } from '../store'
@@ -18,15 +18,23 @@ const jvmArgs = ref('')
 const savingJvmArgs = ref(false)
 const jvmError = ref('')
 const jvmValue = computed(() => inheritJvmArgs.value ? null : jvmArgs.value)
+const heapProfile = ref('balanced')
+const heapProfiles = [
+  { value: 'balanced', label: '堆回收 · 均衡 G1', description: '默认策略，适合日常游玩' },
+  { value: 'compact', label: '堆回收 · 省内存 G1', description: 'Java 17 起生效，空闲时更快收缩堆，恢复活动时可能需要重新扩堆' },
+  { value: 'zgc', label: '堆回收 · 分代 ZGC（试验）', description: '需要支持分代 ZGC 的 Java 21 或更新版本，回收前可能占用更多内存' }
+] satisfies Array<{ value: HeapProfile; label: string; description: string }>
 
 async function saveJvmArgs() {
   if (savingJvmArgs.value || !overview.value) return
   savingJvmArgs.value = true
   jvmError.value = ''
   const value = jvmValue.value
+  const profile = heapProfiles.find(option => option.value === heapProfile.value)?.value ?? 'balanced'
   try {
-    await invoke(IPC.centerSetJvmArgs, target, value)
+    await invoke(IPC.centerSetJvmArgs, target, value, profile)
     overview.value.jvmArgs = value ?? undefined
+    overview.value.heapProfile = profile
     toast('JVM 参数已保存，下次启动生效', 'success')
   } catch (error) {
     jvmError.value = errText(error)
@@ -59,6 +67,7 @@ async function refresh(){loading.value=true;error.value='';try{
  if (!overview.value) {
    inheritJvmArgs.value = result.jvmArgs === undefined
    jvmArgs.value = result.jvmArgs ?? store.settings?.jvmArgs ?? ''
+   heapProfile.value = heapProfiles.find(option => option.value === result.heapProfile)?.value ?? 'balanced'
  }
  overview.value = result
  if(tab.value==='worlds')worlds.value=await invoke(IPC.centerWorlds,target)
@@ -98,8 +107,10 @@ onUnmounted(()=>{document.removeEventListener('keydown',key,true);previousFocus?
         <div class="ic-tools">
           <label><input v-model="inheritJvmArgs" type="checkbox" :disabled="savingJvmArgs" /> 跟随全局</label>
           <input :value="inheritJvmArgs ? store.settings?.jvmArgs ?? '' : jvmArgs" @input="jvmArgs = ($event.target as HTMLInputElement).value" class="input mono" aria-label="实例 JVM 参数" aria-describedby="ic-jvm-hint" spellcheck="false" :disabled="inheritJvmArgs || savingJvmArgs" :placeholder="inheritJvmArgs ? '当前使用全局 JVM 参数' : '例如 -XX:MaxGCPauseMillis=150'" />
-          <button class="btn btn-gold" type="submit" :disabled="savingJvmArgs || jvmValue === (overview.jvmArgs ?? null)">{{ savingJvmArgs ? '保存中…' : '保存 JVM 参数' }}</button>
+          <button class="btn btn-gold" type="submit" :disabled="savingJvmArgs || (jvmValue === (overview.jvmArgs ?? null) && heapProfile === (overview.heapProfile ?? 'balanced'))">{{ savingJvmArgs ? '保存中…' : '保存 JVM 设置' }}</button>
         </div>
+        <SelectMenu v-model="heapProfile" :options="heapProfiles" :disabled="savingJvmArgs" />
+        <p>{{ heapProfiles.find(option => option.value === heapProfile)?.description }}。Java 不支持所选策略时使用均衡 G1。手动指定的回收器优先。</p>
         <p v-if="jvmError" class="ic-error" role="alert">{{ jvmError }}</p>
       </form>
       <div class="ic-card"><h3>复制一个独立实例</h3><p>保留模组、配置与锁定状态，原实例保持完整。可在副本里尝试新的模组组合。</p><button class="btn btn-gold" :disabled="busy||overview?.running" @click="name=target.id+'-副本';form='clone'">复制实例</button></div>

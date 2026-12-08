@@ -1,4 +1,5 @@
 export interface InstanceTarget { folder: string; id: string }
+export type HeapProfile = 'balanced' | 'compact' | 'zgc'
 export interface BackupEntry { path: string; size: number; sha256: string }
 export interface BackupManifest {
   format: 1; id: string; createdAt: string; title: string; automatic: boolean
@@ -15,6 +16,7 @@ export interface InstanceOverview {
   target: InstanceTarget; directory: string; shared: boolean; name: string
   mcVersion: string; loader?: string; running: boolean; roots: string[]
   jvmArgs?: string
+  heapProfile?: HeapProfile
 }
 export interface InstanceOperation {
   kind: 'backup' | 'clone' | 'restore' | 'worldExport' | 'repair'

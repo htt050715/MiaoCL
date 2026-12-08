@@ -6,6 +6,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import type { HeapProfile } from '../../shared/instanceCenter'
 import { GameExitEvidence } from '../../shared/gameExit'
 import { createCommandWorld } from './commandWorld'
 import { autoMemoryMB } from '../../shared/memory'
@@ -277,15 +280,30 @@ export function userJvmArguments(instance: VersionJson, globalArgs: string): str
   return (value.match(/(?:[^\s"]+|"[^"]*")+/g) ?? []).map(argument => argument.replaceAll('"', ''))
 }
 
-export function gameJvmMemoryArguments(maxHeapMB: number, javaMajor: number, explicitArgs: string[]): string[] {
+export function gameJvmMemoryArguments(maxHeapMB: number, javaMajor: number, explicitArgs: string[], profile: HeapProfile = 'balanced'): string[] {
   // Let Java choose the initial heap. Explicit version and user options are appended later.
   const args = [`-Xmx${maxHeapMB}M`]
   const collector = /^-XX:[+-]Use(?:Serial|Parallel|ParallelOld|ConcMarkSweep|ParNew|G1|Z|Shenandoah|Epsilon)GC$/
   if (explicitArgs.some(arg => collector.test(arg))) return args
 
+  if (profile === 'zgc' && javaMajor >= 21) {
+    args.push('-XX:+UseZGC')
+    if (javaMajor < 23) args.push('-XX:+ZGenerational')
+    args.push('-XX:ZUncommitDelay=10')
+    // An explicit hard limit may be smaller than the launcher's soft target.
+    if (!explicitArgs.some(arg => /^-(?:Xmx|XX:MaxHeapSize=)/.test(arg))) {
+      args.push(`-XX:SoftMaxHeapSize=${Math.min(maxHeapMB, 2048)}M`)
+    }
+    return args
+  }
   args.push('-XX:+UseG1GC', '-XX:+ParallelRefProcEnabled', '-XX:MaxGCPauseMillis=200')
   // On supported modern JVMs, let G1 reclaim unused committed heap during quiet periods.
-  if (javaMajor >= 17) args.push('-XX:G1PeriodicGCInterval=30000')
+  if (javaMajor >= 17) {
+    args.push(`-XX:G1PeriodicGCInterval=${profile === 'compact' ? 15000 : 30000}`)
+    if (profile === 'compact' && !explicitArgs.some(arg => /^-XX:(?:Min|Max)HeapFreeRatio=/.test(arg))) {
+      args.push('-XX:MinHeapFreeRatio=20', '-XX:MaxHeapFreeRatio=40')
+    }
+  }
   return args
 }
 
@@ -713,8 +731,26 @@ async function launchOwned(
   const jsonHas = (prefix: string) => jsonJvmArgs.some((a) => a.startsWith(prefix))
   const jsonHasCp = jsonJvmArgs.some((a) => a === '-cp')
   const userJvmArgs = userJvmArguments(instanceConfig, settings.jvmArgs)
+  const extraJvmArgs = [...jsonJvmArgs, ...userJvmArgs]
+  let memoryArgs = gameJvmMemoryArguments(mem, javaMajor, extraJvmArgs, instanceConfig._heapProfile)
+  if (instanceConfig._heapProfile === 'zgc') {
+    if (memoryArgs.includes('-XX:+UseZGC')) {
+      const probeArgs = memoryArgs.slice(1).filter(arg => !arg.startsWith('-XX:SoftMaxHeapSize='))
+      try {
+        await promisify(execFile)(javaPath, ['-Xmx256M', ...probeArgs, '-version'], {
+          windowsHide: true, timeout: 5000, signal: launchSignal
+        })
+      } catch {
+        launchSignal.throwIfAborted()
+        log('[MiaoCL] 当前 Java 未通过分代 ZGC 检查，本次使用均衡 G1。')
+        memoryArgs = gameJvmMemoryArguments(mem, javaMajor, extraJvmArgs)
+      }
+    } else if (javaMajor < 21 && memoryArgs.includes('-XX:+UseG1GC')) {
+      log('[MiaoCL] 分代 ZGC 需要 Java 21 或更新版本，本次使用均衡 G1。')
+    }
+  }
   const jvmArgs: string[] = [
-    ...gameJvmMemoryArguments(mem, javaMajor, [...jsonJvmArgs, ...userJvmArgs]),
+    ...memoryArgs,
     '-Dfile.encoding=UTF-8',
     // Modern LWJGL/GLFW must run on the Cocoa main thread; metadata normally
     // already supplies this flag. LWJGL 2 uses AWT and must not receive it.

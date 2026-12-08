@@ -164,10 +164,10 @@ test('JVM options are stored per instance and an empty override does not inherit
     const target = { id: 'same', folder: folders[1] }
     const options = (idx: number) => runtime.userJvmArguments(JSON.parse(fs.readFileSync(files[idx], 'utf8')), settings.jvmArgs)
     assert.deepEqual(options(0), ['-Dprofile=global'])
-    runtime.setInstanceJvmArgs(target, '-Dprofile="Java 21" -Xmx4G -Xms256M -XX:+UseZGC -XX:+ZGenerational')
+    runtime.setInstanceJvmArgs(target, '-Dprofile="Java 21" -Xmx4G -Xms256M -XX:+UseZGC -XX:+ZGenerational', 'compact')
     const override = options(1)
     assert.deepEqual(override, ['-Dprofile=Java 21', '-Xmx4G', '-Xms256M', '-XX:+UseZGC', '-XX:+ZGenerational'])
-    assert.deepEqual(runtime.gameJvmMemoryArguments(4096, 21, override), ['-Xmx4096M'])
+    assert.deepEqual(runtime.gameJvmMemoryArguments(4096, 21, override, 'compact'), ['-Xmx4096M'])
     assert.deepEqual(runtime.gameJvmMemoryArguments(4096, 21, ['-XX:+UseParallelGC']), ['-Xmx4096M'])
     const modern = runtime.gameJvmMemoryArguments(4096, 21, options(0))
     assert.ok(modern.includes('-XX:+UseG1GC'))
@@ -184,9 +184,31 @@ test('JVM options are stored per instance and an empty override does not inherit
     assert.deepEqual(options(1), [])
     runtime.setInstanceJvmArgs(target, null)
     assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(files[1], 'utf8')), '_jvmArgs'), false)
+    assert.equal(JSON.parse(fs.readFileSync(files[1], 'utf8'))._heapProfile, 'compact')
+    assert.equal(JSON.parse(fs.readFileSync(files[0], 'utf8'))._heapProfile, undefined)
+    runtime.setInstanceJvmArgs(target, null, 'balanced')
+    assert.equal(JSON.parse(fs.readFileSync(files[1], 'utf8'))._heapProfile, undefined)
     assert.deepEqual(options(1), ['-Dprofile=global'])
   } finally {
     await runtime.closeHttpClient()
+    assert(path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep + 'kamucl-reliability-'))
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('heap profiles respect Java generation and explicit heap flags', async () => {
+  const root = temp()
+  try {
+    const { gameJvmMemoryArguments } = await versionInstallHarness(root)
+    const compact = gameJvmMemoryArguments(4096, 17, [], 'compact')
+    assert.deepEqual(compact.slice(-3), ['-XX:G1PeriodicGCInterval=15000', '-XX:MinHeapFreeRatio=20', '-XX:MaxHeapFreeRatio=40'])
+    assert.ok(!gameJvmMemoryArguments(4096, 17, ['-XX:MaxHeapFreeRatio=10'], 'compact').includes('-XX:MinHeapFreeRatio=20'))
+    assert.deepEqual(gameJvmMemoryArguments(4096, 8, [], 'compact'), gameJvmMemoryArguments(4096, 8, []))
+    assert.deepEqual(gameJvmMemoryArguments(4096, 17, [], 'zgc'), gameJvmMemoryArguments(4096, 17, []))
+    assert.deepEqual(gameJvmMemoryArguments(1024, 21, [], 'zgc'), ['-Xmx1024M', '-XX:+UseZGC', '-XX:+ZGenerational', '-XX:ZUncommitDelay=10', '-XX:SoftMaxHeapSize=1024M'])
+    assert.deepEqual(gameJvmMemoryArguments(4096, 25, ['-Xmx768M'], 'zgc'), ['-Xmx4096M', '-XX:+UseZGC', '-XX:ZUncommitDelay=10'])
+    assert.deepEqual(gameJvmMemoryArguments(4096, 21, ['-XX:+UseG1GC'], 'zgc'), ['-Xmx4096M'])
+  } finally {
     assert(path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep + 'kamucl-reliability-'))
     fs.rmSync(root, { recursive: true, force: true })
   }

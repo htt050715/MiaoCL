@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { app, nativeImage } from 'electron'
-import type { InstanceTarget, InstanceOverview, InstanceWorld, InstanceScreenshot } from '../../shared/instanceCenter'
+import type { HeapProfile, InstanceTarget, InstanceOverview, InstanceWorld, InstanceScreenshot } from '../../shared/instanceCenter'
 import { safePath, safeRelative, copyVerified, scanFiles, type BackupProgress } from './backupStore'
 import { instanceBackups } from './changeProtection'
 import { instanceDirectoryState } from './instances'
@@ -48,17 +48,22 @@ export async function playerRoots(dir:string,id:string,saves=true,screenshots=fa
 export async function centerOverview(target:InstanceTarget):Promise<InstanceOverview>{
   const c=centerTarget(target),meta=withGameFolder(c.folder,()=>resolveInstanceMetadata(c.json,id=>{try{return readVersionJson(id)}catch{return undefined}}))
   let running=false;try{await assertInstanceIdle(c.dir)}catch{running=true}
-  return {target:c.target,directory:c.dir,shared:!c.state.isolated,name:target.id,mcVersion:meta.mcVersion,loader:meta.loader,running,jvmArgs:typeof c.json._jvmArgs === 'string' ? c.json._jvmArgs : undefined,roots:await playerRoots(c.dir,target.id,true,true)}
+  return {target:c.target,directory:c.dir,shared:!c.state.isolated,name:target.id,mcVersion:meta.mcVersion,loader:meta.loader,running,jvmArgs:typeof c.json._jvmArgs === 'string' ? c.json._jvmArgs : undefined,heapProfile:c.json._heapProfile,roots:await playerRoots(c.dir,target.id,true,true)}
 }
-export function setInstanceJvmArgs(target: InstanceTarget, value: string | null): void {
+export function setInstanceJvmArgs(target: InstanceTarget, value: string | null, profile?: HeapProfile): void {
   if (value !== null && (typeof value !== 'string' || value.includes('\0'))) {
     throw new Error('JVM 参数格式无效')
+  }
+  if (profile !== undefined && profile !== 'balanced' && profile !== 'compact' && profile !== 'zgc') {
+    throw new Error('堆回收策略无效')
   }
   const instance = centerTarget(target)
   const file = withGameFolder(instance.folder, () => versionJsonPath(instance.target.id))
   if (path.relative(file, fs.realpathSync.native(file)) !== '') throw new Error('版本文件不能使用符号链接')
   if (value === null) delete instance.json._jvmArgs
   else instance.json._jvmArgs = value
+  if (profile === 'balanced') delete instance.json._heapProfile
+  else if (profile !== undefined) instance.json._heapProfile = profile
   const temporary = file + '.' + crypto.randomUUID() + '.tmp'
   try {
     fs.writeFileSync(temporary, JSON.stringify(instance.json, null, 2), { flag: 'wx' })
