@@ -15,7 +15,8 @@ import { registerMascotsIpc } from './core/mascots'
 import { activeLaunchStates, rememberLaunchState } from './core/launchUiState'
 import { startNativeFileDrag } from './core/nativeFileDrag'
 import { dragResourceFilesSync } from './core/resourceDragPaths'
-import { centerTarget } from './core/instanceCenter'
+import { centerTarget, assertInstanceIdle } from './core/instanceCenter'
+import { findOneClientInstance, isOneClientDataRoot, oneClientResourceDirectory } from './core/oneClientInstances'
 import { recordingModVersions } from './core/recordingMods'
 import { recycleFile } from './core/recycleFile'
 import { withFileJob as withRecycleJob } from './core/fileJobs'
@@ -30,7 +31,7 @@ import { registerCommunitySearchIpc } from './core/communitySearchIpc'
  * IPC 注册：types.ts 中 IPC 常量的全部通道
  * 事件统一通过 getWin()?.webContents.send(IPC_EVENT.xxx, payload) 推送
  */
-import { ipcMain, dialog, shell, Menu, systemPreferences, type BrowserWindow } from 'electron'
+import { app, ipcMain, dialog, shell, Menu, systemPreferences, type BrowserWindow } from 'electron'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -286,9 +287,10 @@ export function registerIpc(getWin: () => BrowserWindow | null): void {
     for (const image of previous) appearance.removeGlobalImage(image, 'launch-thumbnail')
     return next
   })
-  ipcMain.handle(IPC.appSelectDir, async () => {
+  ipcMain.handle(IPC.appSelectDir, async (_e, oneClient?: boolean) => {
     const win = getWin()
-    const opts = { properties: ['openDirectory' as const], title: '选择游戏目录' }
+    const defaultPath = oneClient === true ? path.join(app.getPath('appData'), 'Polyfrost', 'OneClient') : undefined
+    const opts = { properties: ['openDirectory' as const], title: oneClient === true ? '选择 OneClient 数据目录' : '选择游戏目录', defaultPath }
     const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
     return r.canceled ? null : (r.filePaths[0] ?? null)
   })
@@ -375,6 +377,7 @@ export function registerIpc(getWin: () => BrowserWindow | null): void {
     const target = folder || folderOfVersion(id)
     const norm = (p: string) => process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p)
     if (!settings.getSettings().folders.some(f => norm(f.path) === norm(target))) throw new Error('游戏文件夹未绑定或已解除绑定')
+    if (findOneClientInstance(target, id)) throw new Error('此实例由 OneClient 管理，请在 OneClient 修改启动设置')
     return withGameFolder(target, action)
   }
   // 异步执行，不阻塞返回；进度经 event:progress（带 taskId）推送，结束经 event:installDone 推送
@@ -427,7 +430,7 @@ export function registerIpc(getWin: () => BrowserWindow | null): void {
   )
   ipcMain.handle(IPC.tasksPause, (_e, taskId: string) => pauseTask(String(taskId ?? '')))
   ipcMain.handle(IPC.tasksResume, (_e, taskId: string) => resumeTask(String(taskId ?? '')))
-  ipcMain.handle(IPC.versionsRemove, (_e, versionId: string, folder?: string) => versions.removeVersion(versionId, folder))
+  ipcMain.handle(IPC.versionsRemove, (_e, versionId: string, folder?: string) => scopedVersion(versionId, folder, () => versions.removeVersion(versionId, folder)))
   ipcMain.handle(IPC.versionsRename, (_e, id: string, newName: string, folder?: string) => scopedVersion(id, folder, () => {
     const vid = String(id ?? '')
     const name = String(newName ?? '').trim()
@@ -457,8 +460,8 @@ export function registerIpc(getWin: () => BrowserWindow | null): void {
 
   // ---------------- 游戏文件夹管理 ----------------
   ipcMain.handle(IPC.foldersList, () => gameFolders.listGameFolders())
-  ipcMain.handle(IPC.foldersAdd, (_e, p: string) =>
-    gameFolders.addGameFolder(String(p ?? ''))
+  ipcMain.handle(IPC.foldersAdd, (_e, p: string, oneClientOnly?: boolean) =>
+    gameFolders.addGameFolder(String(p ?? ''), oneClientOnly === true)
   )
   ipcMain.handle(IPC.foldersRemove, (_e, p: string) =>
     gameFolders.removeGameFolder(String(p ?? ''))
@@ -804,7 +807,8 @@ export function registerIpc(getWin: () => BrowserWindow | null): void {
     const config = settings.getSettings()
     const folder = requestedFolder || config.activeFolder || config.gameDir
     if (!config.folders.some(f => pathIdentity(f.path) === pathIdentity(folder))) throw new Error('目标游戏文件夹未注册')
-    if (!versions.scanInstalledFolder(folder).versions.some(v => v.id === versionId && !v.failed && !v.incomplete)) throw new Error('目标实例不存在或不完整，请刷新版本列表')
+    if (findOneClientInstance(folder, versionId)) throw new Error('请使用 OneClient 启动此实例')
+    if (!versions.scanInstalledFolder(folder, versionId).versions.some(v => v.id === versionId && !v.failed && !v.incomplete)) throw new Error('目标实例不存在或不完整，请刷新版本列表')
     launcherLogInfo('game', `收到启动请求：version=${String(versionId ?? '')}`)
     const launchId = crypto.randomUUID()
     sendState({ status: 'launching', text: '正在准备启动…', versionId, folder, launchId })
@@ -1079,9 +1083,17 @@ export function registerIpc(getWin: () => BrowserWindow | null): void {
   })
 
   // ---------------- 文件/目录 ----------------
-  ipcMain.handle(IPC.fsImportResources, (_e, files: string[], id: string, folder: string, kind: string) => {
+  ipcMain.handle(IPC.fsImportResources, async (_e, files: string[], id: string, folder: string, kind: string) => {
     const target = selectModTarget(modTargets().versions, id, folder)
-    return importResourceFiles(files, target, kind)
+    if (!target.externalLauncher) return importResourceFiles(files, target, kind)
+    const dir = oneClientResourceDirectory(target, kind)
+    return withRecycleJob(dir, undefined, async () => {
+      await assertInstanceIdle(target.gameDirectory!)
+      if (path.dirname(dir) !== target.gameDirectory && kind !== 'mods') await assertInstanceIdle(path.dirname(dir))
+      const current = findOneClientInstance(folder, id)
+      if (!current || oneClientResourceDirectory(current, kind) !== dir) throw new Error('OneClient 实例目录已变化，请刷新')
+      return importResourceFiles(files, current, kind)
+    })
   })
   const safeDir = async (rel: string, folder?: string): Promise<string> => {
     // 允许 gameDir 下单级子目录（mods 等）或 versions/<id>/<sub> 三级（版本实例目录），防目录穿越
@@ -1097,6 +1109,7 @@ export function registerIpc(getWin: () => BrowserWindow | null): void {
     if (isVersionPath && parts.length === 3 && ['mods', 'resourcepacks', 'shaderpacks'].includes(parts[2])) {
       return resolveResourceDirectory(base, parts[1], parts[2])
     }
+    if (parts.length && isOneClientDataRoot(base)) throw new Error('请从 OneClient 实例中选择要管理的目录')
     const dir = parts.length ? path.join(base, ...parts) : base
     if (!path.resolve(dir).startsWith(path.resolve(base))) throw new Error('非法目录')
     return dir
@@ -1108,7 +1121,10 @@ export function registerIpc(getWin: () => BrowserWindow | null): void {
       if (typeof rel !== 'string' || !/^versions\/[^/\\]+\/(mods|resourcepacks|shaderpacks)$/.test(rel)) throw new Error('不支持拖出该目录')
       if (typeof folder !== 'string' || !folder) throw new Error('未指定游戏文件夹')
       const [,id,kind] = rel.split('/')
-      startNativeFileDrag(event.sender, dragResourceFilesSync(path.join(centerTarget({folder,id}).dir, kind), names))
+      if (!settings.getSettings().folders.some(f => pathIdentity(f.path) === pathIdentity(folder))) throw new Error('游戏文件夹未登记')
+      const external = findOneClientInstance(folder, id)
+      const dir = external ? oneClientResourceDirectory(external, kind) : path.join(centerTarget({folder,id}).dir, kind)
+      startNativeFileDrag(event.sender, dragResourceFilesSync(dir, names))
     } catch (e) { if (!event.sender.isDestroyed()) event.sender.send('files:dragError', String(e)) }
   })
   ipcMain.handle(IPC.appOpenDir, async (_e, rel?: string, folder?: string) => {
@@ -1122,8 +1138,10 @@ export function registerIpc(getWin: () => BrowserWindow | null): void {
     const parts = String(rel ?? '').split(/[\\/]+/).filter(Boolean)
     if (!((parts.length === 1 || (parts.length === 3 && parts[0] === 'versions')) && ['mods', 'resourcepacks', 'shaderpacks'].includes(parts[parts.length - 1]))) throw new Error('不支持删除该目录中的文件')
     await withRecycleJob(dir, undefined, async () => {
-      const { assertInstanceIdle } = await import('./core/instanceCenter')
-      await assertInstanceIdle(path.dirname(dir))
+      const external = parts.length === 3 ? findOneClientInstance(folder || folderOfVersion(parts[1]), parts[1]) : undefined
+      await assertInstanceIdle(external?.gameDirectory || path.dirname(dir))
+      if (external && parts[2] !== 'mods' && path.dirname(dir) !== external.gameDirectory) await assertInstanceIdle(path.dirname(dir))
+      if (dir !== await safeDir(rel, folder)) throw new Error('资源目录已变化，请刷新')
       await recycleFile(dir, name)
     })
     return listDir(String(rel ?? ''), folder)
@@ -1136,8 +1154,14 @@ export function registerIpc(getWin: () => BrowserWindow | null): void {
    */
   ipcMain.handle(IPC.fsToggleDisable, async (_e, rel: string, name: string, folder?: string) => {
     const relStr = String(rel ?? '')
-    const running = launch.getRunningVersionIds()
     const m = /^versions\/([^/]+)\//.exec(relStr)
+    if (m && relStr === `versions/${m[1]}/mods` && findOneClientInstance(folder || folderOfVersion(m[1]), m[1])) {
+      await safeDir(relStr, folder)
+      const result = await modManagement.setModsEnabled(m[1], folder || folderOfVersion(m[1]), [name], /\.disabled$/i.test(name))
+      if (!result[0]?.ok) throw new Error(result[0]?.error || '模组状态未更新')
+      return listDir(relStr, folder)
+    }
+    const running = launch.getRunningVersionIds()
     const affected = m
       ? [m[1]]
       : versions.listInstalled().filter((v) => !v.isolated).map((v) => v.id)

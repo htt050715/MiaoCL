@@ -181,6 +181,7 @@ const percent = computed(() =>
   store.progress ? Math.round(progressMono(store.progress) * 100) : 0
 )
 const launchText = computed(() => {
+  if (currentVersion.value?.externalLauncher) return '管理 OneClient 实例'
   if (launching.value) return '停止启动'
   return running.value ? '再次启动' : launchFailed.value ? '重新启动' : '开始游戏'
 })
@@ -217,6 +218,7 @@ const heroStatus = computed(() => {
 async function startVersion(id: string, createCommandWorld = false) {
   if (!id) return
   selectedId.value = id
+  if (currentVersion.value?.externalLauncher) { await openInstanceCenter(currentVersion.value); return }
   // 多开支持：仅「正在启动」的重复点击拦截；已有游戏运行中仍可再启动新实例
   if (launching.value) {
     const cancelled = await cancelGameLaunch(store.launchingVersionId || id, store.launchingFolder || currentVersion.value?.folder)
@@ -454,7 +456,9 @@ function openCardMenu(event: MouseEvent, id: string) {
 async function openVersionFolder(id: string) {
   cardMenu.id = ''
   try {
-    await openDir(`versions/${id}`)
+    const version = activeInstalled.value.find(v => v.id === id)
+    if (version?.externalLauncher) await window.kamucl.invoke('center:file', {id,folder:version.folder}, 'directory', '')
+    else await openDir(`versions/${id}`, version?.folder)
   } catch (error) {
     toast('打开文件夹失败：' + errText(error), 'error')
   }
@@ -725,14 +729,14 @@ onUnmounted(() => {
         :style="{ top: cardMenu.top + 'px', left: cardMenu.left + 'px' }"
       >
         <button data-ui="HomeView:3e8d19a019ab" class="menu-item" @click="openInstanceCenter(cardMenuVersion); cardMenu.id = ''">管理实例</button>
-        <button data-ui="HomeView:a0dd508b6e16" class="menu-item" @click="startVersion(cardMenuVersion.id); cardMenu.id = ''">启动实例</button>
-        <button data-ui="HomeView:cc765cc95569" class="menu-item" title="新建允许命令的创造模式测试世界并自动进入（Minecraft 1.20+）" :disabled="running || launching || restartBusy" @click="startVersion(cardMenuVersion.id, true); cardMenu.id = ''">启动并创建命令世界</button>
-        <button data-ui="HomeView:98ec7f1bfdb4" class="menu-item" :disabled="!running || restartBusy" @click="quickRestart(cardMenuVersion)">快速重启游戏</button>
+        <button v-if="!cardMenuVersion.externalLauncher" data-ui="HomeView:a0dd508b6e16" class="menu-item" @click="startVersion(cardMenuVersion.id); cardMenu.id = ''">启动实例</button>
+        <button v-if="!cardMenuVersion.externalLauncher" data-ui="HomeView:cc765cc95569" class="menu-item" title="新建允许命令的创造模式测试世界并自动进入（Minecraft 1.20+）" :disabled="running || launching || restartBusy" @click="startVersion(cardMenuVersion.id, true); cardMenu.id = ''">启动并创建命令世界</button>
+        <button v-if="!cardMenuVersion.externalLauncher" data-ui="HomeView:98ec7f1bfdb4" class="menu-item" :disabled="!running || restartBusy" @click="quickRestart(cardMenuVersion)">快速重启游戏</button>
         <button data-ui="HomeView:a83bf9067bf3" class="menu-item" @click="toggleFavorite(cardMenuVersion.id, cardMenuVersion.folder); cardMenu.id = ''">
           {{ isFavorite(cardMenuVersion.id, cardMenuVersion.folder) ? '取消收藏' : '收藏实例' }}
         </button>
         <button data-ui="HomeView:471f5e20fd6f" class="menu-item" @click="openVersionFolder(cardMenuVersion.id)">打开文件夹</button>
-        <button data-ui="HomeView:31cc199f9344" class="menu-item danger" @click="requestRemove(cardMenuVersion)">删除实例</button>
+        <button v-if="!cardMenuVersion.externalLauncher" data-ui="HomeView:31cc199f9344" class="menu-item danger" @click="requestRemove(cardMenuVersion)">删除实例</button>
       </div>
     </Teleport>
 

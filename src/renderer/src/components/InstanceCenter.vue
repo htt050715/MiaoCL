@@ -53,13 +53,16 @@ const form=ref<''|'clone'|'restore'|'import'|'disable'|'dependencies'>(''),name=
 const dependencies=ref<ModChangePlan>()
 const selectedMods=ref<string[]>([])
 const worldInput=ref(''),worldInfo=ref<WorldImportInfo>(),candidate=ref(''),mismatch=ref(false)
-const sections=[['overview','概览'],['worlds','存档'],['screenshots','截图'],['backups','备份'],['diagnostics','诊断']]
-const folders=computed(()=>(store.settings?.folders||[]).map(f=>({value:f.path,label:f.name})))
+const external = computed(() => !!overview.value?.externalLauncher)
+const sections=computed(()=>[['overview','概览'],['worlds','存档'],['screenshots','截图'],['backups','备份'],['diagnostics','诊断']].filter(([key])=>key!=='diagnostics'||!external.value))
+const folders=computed(()=>(store.settings?.folders||[]).filter(f=>!f.externalLauncher).map(f=>({value:f.path,label:f.name})))
 const filtered=computed(()=>worlds.value.filter(w=>w.name.toLowerCase().includes(search.value.toLowerCase())))
 const image=computed(()=>shots.value[lightbox.value])
 const fullImage=ref('')
 watch(image,async selected=>{fullImage.value='';if(!selected)return;try{const data=await invoke<string>(IPC.centerFile,target,'preview',selected.id);if(image.value?.id===selected.id)fullImage.value=data}catch(e){error.value=errText(e)}})
 const invoke=<T,>(channel:string,...args:unknown[])=>window.kamucl.invoke(channel,...args) as Promise<T>
+const openInstanceFile = (kind: 'directory' | 'world' | 'screenshot', id = '', save = false) =>
+  perform(() => invoke(IPC.centerFile, target, kind, id, save))
 const formatDate=(v:string|number|undefined)=>v?new Date(v).toLocaleString():'未知'
 const size=(bytes:number)=>bytes>=1024**3?(bytes/1024**3).toFixed(1)+' GB':(bytes/1024**2).toFixed(1)+' MB'
 async function refresh(){loading.value=true;error.value='';try{
@@ -70,6 +73,7 @@ async function refresh(){loading.value=true;error.value='';try{
    heapProfile.value = heapProfiles.find(option => option.value === result.heapProfile)?.value ?? 'balanced'
  }
  overview.value = result
+ if (result.externalLauncher && tab.value === 'diagnostics') tab.value = 'overview'
  if(tab.value==='worlds')worlds.value=await invoke(IPC.centerWorlds,target)
  if(tab.value==='backups')backups.value=await invoke(IPC.centerBackups,target)
  if(tab.value==='screenshots'){const r=await invoke<{total:number;items:InstanceScreenshot[]}>(IPC.centerScreenshots,target,page.value);shots.value=r.items;shotTotal.value=r.total}
@@ -92,16 +96,17 @@ onUnmounted(()=>{document.removeEventListener('keydown',key,true);previousFocus?
  <Teleport to="body">
   <div class="ic-mask" @pointerdown.self="close">
    <section class="ic" role="dialog" aria-modal="true" aria-labelledby="ic-title" data-ui="instance-center:page">
-    <header class="ic-header"><div><small>实例管理中心</small><h2 id="ic-title">{{ overview?.name||target.id }}</h2><p>{{ overview?.mcVersion }} <span v-if="overview?.loader">· {{ overview.loader }}</span> · {{ overview?.shared?'共享游戏目录':'独立游戏目录' }}</p></div><button class="btn btn-ghost" aria-label="关闭实例管理" @click="close">✕</button></header>
+    <header class="ic-header"><div><small>{{ external ? 'OneClient · 实例管理中心' : '实例管理中心' }}</small><h2 id="ic-title">{{ overview?.name||target.id }}</h2><p>{{ overview?.mcVersion }} <span v-if="overview?.loader">· {{ overview.loader }}</span> · {{ overview?.shared?'共享游戏目录':'独立游戏目录' }}</p></div><button class="btn btn-ghost" aria-label="关闭实例管理" @click="close">✕</button></header>
     <nav class="ic-tabs" aria-label="实例功能"><button v-for="[value,label] in sections" :key="value" :class="{active:tab===value}" @click="chooseTab(value)">{{label}}</button></nav>
     <div :key="tab" class="ic-content">
      <p v-if="error" class="ic-error" role="alert">{{error}} <button class="btn btn-sm" :disabled="busy" @click="refresh">重新加载</button></p>
      <p v-if="overview?.running" class="ic-hint">此目录的游戏正在运行。请退出游戏后再复制、备份或恢复。</p>
      <p v-if="loading" class="ic-empty">正在读取实例…</p>
      <template v-else-if="tab==='overview'">
-      <div class="ic-summary" data-ui="instance-center:overview"><div><h3>你的游戏，独立管理</h3><p class="ic-path">{{overview?.directory}}</p></div><button class="btn btn-ghost" @click="perform(()=>invoke(IPC.centerFile,target,'directory',''))">打开目录</button></div>
-      <div class="ic-grid"><button class="ic-card" @click="navigate('mods')"><strong>模组管理 →</strong><span>版本、启停与兼容性</span></button><button class="ic-card" @click="navigate('packs')"><strong>资源包 →</strong><span>管理材质与界面资源</span></button><button class="ic-card" @click="navigate('shaders')"><strong>光影包 →</strong><span>管理游戏光影</span></button><button class="ic-card" @click="navigate('game')"><strong>版本设置 →</strong><span>Java、窗口与隔离设置</span></button></div>
-      <form v-if="overview" class="ic-card" data-ui="instance-center:jvm" @submit.prevent="saveJvmArgs">
+      <div class="ic-summary" data-ui="instance-center:overview"><div><h3>{{ external ? '游戏目录' : '你的游戏，独立管理' }}</h3><p class="ic-path">{{overview?.directory}}</p></div><button class="btn btn-ghost" @click="openInstanceFile('directory')">打开目录</button></div>
+      <p v-if="external" class="ic-hint">此实例由 OneClient 启动。{{ overview?.shared ? '存档改动会影响使用同一目录的实例。' : '存档改动会直接写入该实例。' }}{{ overview?.sharesPacks ? '资源包和光影包由多个实例共享。' : '' }}{{ !overview?.modsDirectory ? '此共享实例会在启动时切换模组，请在 OneClient 管理模组。' : '' }}</p>
+      <div class="ic-grid"><button v-if="!external || overview?.modsDirectory" class="ic-card" @click="navigate('mods')"><strong>模组管理 →</strong><span>版本、启停与兼容性</span></button><button class="ic-card" @click="navigate('packs')"><strong>资源包 →</strong><span>管理材质与界面资源</span></button><button class="ic-card" @click="navigate('shaders')"><strong>光影包 →</strong><span>管理游戏光影</span></button><button v-if="!external" class="ic-card" @click="navigate('game')"><strong>版本设置 →</strong><span>Java、窗口与隔离设置</span></button></div>
+      <form v-if="overview && !external" class="ic-card" data-ui="instance-center:jvm" @submit.prevent="saveJvmArgs">
         <h3>JVM 参数</h3>
         <p id="ic-jvm-hint">自定义参数仅用于此实例。留空时只使用启动器和游戏版本自带的参数。修改在下次启动生效。</p>
         <div class="ic-tools">
@@ -113,11 +118,11 @@ onUnmounted(()=>{document.removeEventListener('keydown',key,true);previousFocus?
         <p>{{ heapProfiles.find(option => option.value === heapProfile)?.description }}。Java 不支持所选策略时使用均衡 G1。手动指定的回收器优先。</p>
         <p v-if="jvmError" class="ic-error" role="alert">{{ jvmError }}</p>
       </form>
-      <div class="ic-card"><h3>复制一个独立实例</h3><p>保留模组、配置与锁定状态，原实例保持完整。可在副本里尝试新的模组组合。</p><button class="btn btn-gold" :disabled="busy||overview?.running" @click="name=target.id+'-副本';form='clone'">复制实例</button></div>
+      <div v-if="!external" class="ic-card"><h3>复制一个独立实例</h3><p>保留模组、配置与锁定状态，原实例保持完整。可在副本里尝试新的模组组合。</p><button class="btn btn-gold" :disabled="busy||overview?.running" @click="name=target.id+'-副本';form='clone'">复制实例</button></div>
      </template>
      <template v-else-if="tab==='worlds'">
       <div class="ic-tools"><input v-model="search" class="input" placeholder="搜索存档名称" aria-label="搜索存档"/><button class="btn btn-gold" :disabled="busy||overview?.running" @click="prepareImport">导入存档</button></div>
-      <div v-for="w in filtered" :key="w.id" class="ic-row"><img v-if="w.icon" :src="w.icon" alt=""/><div v-else class="ic-world-icon">▧</div><div class="ic-grow"><strong>{{w.name}}</strong><small>{{w.version||'版本未知'}} · {{w.mode||'模式未知'}} · {{formatDate(w.lastPlayed)}}</small><p v-if="w.error" class="ic-error">{{w.error}}</p></div><div class="ic-actions"><button class="btn btn-sm" @click="perform(()=>invoke(IPC.centerFile,target,'world',w.id))">打开</button><button class="btn btn-sm" :disabled="busy||overview?.running" @click="perform(()=>op({kind:'worldExport',world:w.id}))">导出 ZIP</button><button class="btn btn-sm" :disabled="busy||overview?.running" @click="perform(()=>op({kind:'backup',world:w.id}))">备份</button></div></div>
+      <div v-for="w in filtered" :key="w.id" class="ic-row"><img v-if="w.icon" :src="w.icon" alt=""/><div v-else class="ic-world-icon">▧</div><div class="ic-grow"><strong>{{w.name}}</strong><small>{{w.version||'版本未知'}} · {{w.mode||'模式未知'}} · {{formatDate(w.lastPlayed)}}</small><p v-if="w.error" class="ic-error">{{w.error}}</p></div><div class="ic-actions"><button class="btn btn-sm" @click="openInstanceFile('world',w.id)">打开</button><button class="btn btn-sm" :disabled="busy||overview?.running" @click="perform(()=>op({kind:'worldExport',world:w.id}))">导出 ZIP</button><button class="btn btn-sm" :disabled="busy||overview?.running" @click="perform(()=>op({kind:'backup',world:w.id}))">备份</button></div></div>
       <p v-if="!filtered.length" class="ic-empty">暂无匹配的存档</p><button class="btn btn-ghost" @click="chooseTab('backups')">查看备份与恢复 →</button>
      </template>
      <template v-else-if="tab==='screenshots'">
@@ -125,7 +130,7 @@ onUnmounted(()=>{document.removeEventListener('keydown',key,true);previousFocus?
       <div class="ic-tools"><button class="btn btn-sm" :disabled="page===0||loading" @click="page--;refresh()">上一页</button><span>{{page+1}} / {{Math.max(1,Math.ceil(shotTotal/24))}}</span><button class="btn btn-sm" :disabled="(page+1)*24>=shotTotal||loading" @click="page++;refresh()">下一页</button></div>
      </template>
      <template v-else-if="tab==='backups'">
-      <div class="ic-summary"><div><h3>备份与改动保护</h3><p>自动保留最近 5 次改动保护；手动备份长期保留。实例备份不包含 Java 与可重新下载的公共运行文件。</p></div><button class="btn btn-gold" :disabled="busy||overview?.running" @click="perform(()=>op({kind:'backup'}))">备份实例</button></div>
+      <div class="ic-summary"><div><h3>备份与改动保护</h3><p v-if="external">可从存档页创建备份，在这里恢复。</p><p v-else>自动保留最近 5 次改动保护；手动备份长期保留。实例备份不包含 Java 与可重新下载的公共运行文件。</p></div><button v-if="!external" class="btn btn-gold" :disabled="busy||overview?.running" @click="perform(()=>op({kind:'backup'}))">备份实例</button></div>
       <div v-for="b in backups" :key="b.id" class="ic-row"><div class="ic-grow"><strong>{{b.title}}</strong><small>{{formatDate(b.createdAt)}} · {{b.automatic?'自动保护':'手动备份'}} · {{b.files.length}} 个文件 · {{size(b.files.reduce((n,f)=>n+f.size,0))}}</small></div><button class="btn btn-sm" :disabled="busy||overview?.running" @click="openRestore(b)">恢复…</button></div><p v-if="!backups.length" class="ic-empty">还没有备份，创建第一份备份以保护游戏进度</p>
      </template>
      <template v-else-if="tab==='diagnostics'">
@@ -158,7 +163,7 @@ onUnmounted(()=>{document.removeEventListener('keydown',key,true);previousFocus?
     </section></div>
    </section>
   </div>
-  <div v-if="image" class="ic-lightbox" role="dialog" aria-label="查看截图"><header><strong>{{image.id}}</strong><button class="btn" @click="lightbox=-1">关闭 ✕</button></header><img :src="fullImage||image.image" alt="游戏截图大图"/><footer><button class="btn" :disabled="lightbox===0" @click="lightbox--">上一张</button><button class="btn" @click="perform(()=>invoke(IPC.centerFile,target,'screenshot',image.id,true))">另存为</button><button class="btn" @click="perform(()=>invoke(IPC.centerFile,target,'screenshot',image.id))">打开所在位置</button><button class="btn" :disabled="lightbox===shots.length-1" @click="lightbox++">下一张</button></footer></div>
+  <div v-if="image" class="ic-lightbox" role="dialog" aria-label="查看截图"><header><strong>{{image.id}}</strong><button class="btn" @click="lightbox=-1">关闭 ✕</button></header><img :src="fullImage||image.image" alt="游戏截图大图"/><footer><button class="btn" :disabled="lightbox===0" @click="lightbox--">上一张</button><button class="btn" @click="openInstanceFile('screenshot',image.id,true)">另存为</button><button class="btn" @click="openInstanceFile('screenshot',image.id)">打开所在位置</button><button class="btn" :disabled="lightbox===shots.length-1" @click="lightbox++">下一张</button></footer></div>
  </Teleport>
 </template>
 <style scoped>

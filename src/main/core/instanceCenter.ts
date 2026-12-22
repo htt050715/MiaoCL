@@ -16,6 +16,7 @@ import { exportModState, importModState } from './modState'
 import { parseNbt } from './nbt'
 import { withFileJob } from './fileJobs'
 import { externalGameUsesDirectory } from './gameDirectoryUse'
+import { findOneClientInstance, isOneClientDataRoot } from './oneClientInstances'
 
 const OMIT = new Set(['versions','libraries','assets','runtimes','runtime','.kamucl','logs','crash-reports','natives','backups','.installing','session.lock','kamucl-logs','.git','launcher_accounts.json','launcher_profiles.json','accounts.json'])
 export function validateInstanceName(name:string) {
@@ -26,6 +27,7 @@ export function centerTarget(target:InstanceTarget) {
   validateInstanceName(target.id)
   if(!getSettings().folders.some(f=>samePath(f.path,target.folder)))throw new Error('游戏文件夹尚未登记')
   const folder=fs.realpathSync(target.folder)
+  if(findOneClientInstance(folder,target.id))throw new Error('此实例由 OneClient 管理，请在 OneClient 修改启动设置')
   const json=withGameFolder(folder,()=>readVersionJson(target.id))
   const state=instanceDirectoryState(target.id,json,folder)
   if(!fs.existsSync(state.path))throw new Error('实例目录不存在')
@@ -33,9 +35,18 @@ export function centerTarget(target:InstanceTarget) {
   if(!samePath(state.path,dir))throw new Error('实例目录不能是符号链接')
   return {folder,dir,json,state,target:{folder,id:target.id}}
 }
+export function centerContentTarget(target:InstanceTarget) {
+  validateInstanceName(target.id)
+  if(!getSettings().folders.some(f=>samePath(f.path,target.folder)))throw new Error('游戏文件夹尚未登记')
+  const external=findOneClientInstance(target.folder,target.id)
+  if(!external)return {...centerTarget(target),external:undefined}
+  const dir=external.gameDirectory!
+  if(!fs.existsSync(dir))throw new Error('游戏目录尚未就绪，请先在 OneClient 完成实例安装')
+  return {folder:external.folder,dir,target:{folder:external.folder,id:target.id},external}
+}
 export async function assertInstanceIdle(dir:string) {
   const running=getRunningVersionIds()
-  for(const v of listAllInstalled().filter(v=>running.has(v.id))){
+  for(const v of listAllInstalled().filter(v=>!v.externalLauncher&&running.has(v.id))){
     const j=withGameFolder(v.folder,()=>readVersionJson(v.id))
     if(samePath(instanceDirectoryState(v.id,j,v.folder).path,dir))throw new Error('使用该目录的游戏正在运行，请退出游戏后重试')
   }
@@ -46,6 +57,12 @@ export async function playerRoots(dir:string,id:string,saves=true,screenshots=fa
   return names.filter(n=>!OMIT.has(n.toLowerCase())&&!n.startsWith('.kamucl-')&&!/\.exe$|\.dll$|\.json\.kamucl-bak$/i.test(n)&&n!==id+'.json'&&n!==id+'.jar'&&(saves||n!=='saves')&&(screenshots||n!=='screenshots'))
 }
 export async function centerOverview(target:InstanceTarget):Promise<InstanceOverview>{
+  const content=centerContentTarget(target)
+  if(content.external){
+    const {external,dir}=content
+    let running=false;try{await assertInstanceIdle(dir)}catch{running=true}
+    return {target:content.target,directory:dir,shared:!external.isolated,name:external.externalName||target.id,mcVersion:external.mcVersion,loader:external.externalLoaderName,running,roots:[],externalLauncher:'oneclient',modsDirectory:external.modsDirectory,sharesPacks:!!external.sharedPacksDirectory}
+  }
   const c=centerTarget(target),meta=withGameFolder(c.folder,()=>resolveInstanceMetadata(c.json,id=>{try{return readVersionJson(id)}catch{return undefined}}))
   let running=false;try{await assertInstanceIdle(c.dir)}catch{running=true}
   return {target:c.target,directory:c.dir,shared:!c.state.isolated,name:target.id,mcVersion:meta.mcVersion,loader:meta.loader,running,jvmArgs:typeof c.json._jvmArgs === 'string' ? c.json._jvmArgs : undefined,heapProfile:c.json._heapProfile,roots:await playerRoots(c.dir,target.id,true,true)}
@@ -96,11 +113,19 @@ async function stageInstance(c:ReturnType<typeof centerTarget>,stage:string,id:s
   else if(!json.downloads?.client?.url)throw new Error('缺少游戏本体及下载元数据，无法创建独立副本')
 }
 export async function backupInstance(target:InstanceTarget,title='实例手动备份',automatic=false,world?:string,signal?:AbortSignal,progress?:BackupProgress){
+  if(world){
+    const c=centerContentTarget(target);validateInstanceName(world)
+    return withFileJob(c.dir,signal,async()=>{
+      await assertInstanceIdle(c.dir)
+      const source=await safePath(c.dir,'saves/'+world)
+      if(!(await fs.promises.lstat(source)).isDirectory())throw new Error('无效存档目录')
+      return instanceBackups(c.dir).create(c.dir,['saves/'+world],title,automatic,{type:'world',target:c.target,world},signal,progress)
+    })
+  }
   const c=centerTarget(target)
   return withFileJob(c.dir,signal,()=>withFileJob(path.join(c.dir,'mods'),signal,async()=>{
     await assertInstanceIdle(c.dir)
     const store=instanceBackups(c.dir)
-    if(world){safeRelative(world);if(world.includes('/'))throw new Error('无效存档');return store.create(c.dir,['saves/'+world],title,automatic,{type:'world',target:c.target,world},signal,progress)}
     const stage=await fs.promises.mkdtemp(path.join(app.getPath('temp'),'kamucl-backup-'))
     try{
       await stageInstance(c,stage,target.id,true,true,signal,progress)
@@ -112,6 +137,7 @@ export async function cloneInstance(target:InstanceTarget,name:string,destinatio
   validateInstanceName(name)
   const c=centerTarget(target)
   if(!getSettings().folders.some(f=>samePath(f.path,destinationFolder)))throw new Error('请选择已登记的目标游戏文件夹')
+  if(isOneClientDataRoot(destinationFolder))throw new Error('请选择 MiaoCL 的游戏文件夹')
   const parent=path.join(fs.realpathSync(destinationFolder),'versions');await fs.promises.mkdir(parent,{recursive:true})
   const dest=await safePath(parent,name,true)
   return withFileJob(c.dir,signal,()=>withFileJob(path.join(c.dir,'mods'),signal,()=>withFileJob(dest,signal,async()=>{
@@ -150,7 +176,7 @@ export async function cloneInstance(target:InstanceTarget,name:string,destinatio
 }
 async function smallImage(dir:string,rel:string):Promise<string|undefined>{try{const file=await safePath(dir,rel),s=await fs.promises.stat(file);if(s.size>64*1024*1024)return;const image=nativeImage.createFromBuffer(await fs.promises.readFile(file));if(image.isEmpty())return;return image.resize({width:Math.min(360,image.getSize().width)}).toDataURL()}catch{return}}
 export async function centerWorlds(target:InstanceTarget):Promise<InstanceWorld[]>{
-  const c=centerTarget(target),saves=await safePath(c.dir,'saves',true),rows:InstanceWorld[]=[]
+  const c=centerContentTarget(target),saves=await safePath(c.dir,'saves',true),rows:InstanceWorld[]=[]
   for(const id of await fs.promises.readdir(saves).catch(()=>[] as string[])){
     const row:InstanceWorld={id,name:id}
     try{const file=await safePath(c.dir,'saves/'+id+'/level.dat');const stat=await fs.promises.stat(file);if(stat.size>32*1024*1024)throw new Error('level.dat 超过读取限制');const n=parseNbt(await fs.promises.readFile(file)) as any,d=n.Data||n;row.name=String(d.LevelName||id);row.version=d.Version?.Name;row.mode=['生存','创造','冒险','旁观'][d.GameType];row.lastPlayed=Number(d.LastPlayed)||stat.mtimeMs;row.icon=await smallImage(c.dir,'saves/'+id+'/icon.png')}
@@ -159,7 +185,7 @@ export async function centerWorlds(target:InstanceTarget):Promise<InstanceWorld[
   return rows.sort((a,b)=>(b.lastPlayed||0)-(a.lastPlayed||0))
 }
 export async function centerScreenshots(target:InstanceTarget,page:number):Promise<{total:number;items:InstanceScreenshot[]}>{
-  const c=centerTarget(target),dir=await safePath(c.dir,'screenshots',true)
+  const c=centerContentTarget(target),dir=await safePath(c.dir,'screenshots',true)
   const names=(await fs.promises.readdir(dir).catch(()=>[] as string[])).filter(n=>/\.png$/i.test(n)).sort().reverse()
   page=Math.max(0,Math.floor(Number(page)||0))
   const items:InstanceScreenshot[]=[]
@@ -167,13 +193,13 @@ export async function centerScreenshots(target:InstanceTarget,page:number):Promi
   return {total:names.length,items}
 }
 export async function restoreWorld(target:InstanceTarget,backupId:string,name:string,overwrite:boolean,signal?:AbortSignal,progress?:BackupProgress){
-  validateInstanceName(name);const c=centerTarget(target),backups=instanceBackups(c.dir),m=await backups.verify(backupId,signal)
+  validateInstanceName(name);const c=centerContentTarget(target),backups=instanceBackups(c.dir),m=await backups.verify(backupId,signal)
   if(m.metadata?.type!=='world')throw new Error('请选择存档备份')
   const original=String(m.metadata.world);validateInstanceName(original)
   return withFileJob(c.dir,signal,async()=>{
     await assertInstanceIdle(c.dir)
-    await fs.promises.mkdir(path.join(c.dir,'saves'),{recursive:true})
     const dest=await safePath(c.dir,'saves/'+name,true),exists=fs.existsSync(dest)
+    await fs.promises.mkdir(path.dirname(dest),{recursive:true})
     if(exists&&!overwrite)throw new Error('同名存档已存在，请换一个名称或明确选择覆盖')
     const before=JSON.stringify(await scanFiles(c.dir,['saves/'+name],signal))
     if(exists)await backups.create(c.dir,['saves/'+name],'存档覆盖恢复前',false,{type:'world',world:name,target:c.target},signal,progress)
@@ -182,6 +208,8 @@ export async function restoreWorld(target:InstanceTarget,backupId:string,name:st
     try{
       await backups.materialize(backupId,stage,signal,progress)
       await assertInstanceIdle(c.dir);signal?.throwIfAborted()
+      if (c.external && centerContentTarget(target).dir !== c.dir) throw new Error('OneClient 实例目录已变化，请重新选择')
+      await safePath(c.dir,'saves/'+name,true)
       if(exists!==fs.existsSync(dest)||before!==JSON.stringify(await scanFiles(c.dir,['saves/'+name],signal)))throw new Error('准备恢复期间存档发生变化，请重试')
       if(exists)await fs.promises.rename(dest,old)
       try{await fs.promises.rename(path.join(stage,'saves',original),dest)}catch(e){if(exists)try{await fs.promises.rename(old,dest)}catch{preserve=true;throw new Error('恢复提交失败，原存档保留于 '+old)}throw e}

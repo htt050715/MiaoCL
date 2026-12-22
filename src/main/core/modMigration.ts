@@ -7,6 +7,7 @@ import type { MigrationEntry, ModMigrationPlan } from '../../shared/modMigration
 import { scanModDirectory } from './modScan'
 import { resolveResourceDirectory, requireResourceVersion } from './resourceDirectory'
 import { withGameFolder } from './paths'
+import { isOneClientDataRoot } from './oneClientInstances'
 import { installVersion, type ProgressEmit } from './versions'
 import { setNewInstanceIsolation } from './instances'
 import { listLoaderVersions } from './loaders'
@@ -20,6 +21,7 @@ async function post(url:string,body:unknown,headers:Record<string,string>={}){co
 export function compatibleFile(file:CommunityFile,mc:string,loader:string){return !!file.url&&/^https:\/\//.test(file.url)&&/^[a-f0-9]{40}$/i.test(file.sha1||'')&&file.gameVersions.includes(mc)&&file.loaders.includes(loader as LoaderName)&&/\.jar$/i.test(file.fileName)&&path.basename(file.fileName)===file.fileName&&!/[\\/:\0]/.test(file.fileName)}
 export async function planModMigration(sourceId:string,folder:string,mcVersion:string,loader:LoaderName):Promise<ModMigrationPlan>{
  requireResourceVersion(sourceId);if(!/^[a-zA-Z0-9._-]{1,40}$/.test(mcVersion)||!['fabric','forge','neoforge','quilt'].includes(loader))throw new Error('请选择有效的游戏版本与加载器')
+ if (isOneClientDataRoot(folder)) throw new Error('请在 OneClient 中迁移此实例')
  const dir=await resolveResourceDirectory(folder,sourceId,'mods')
  const names=(await fs.promises.readdir(dir,{withFileTypes:true}).catch(e=>{if(e.code==='ENOENT')return [];throw e})).filter(e=>e.isFile()&&/\.jar(?:\.disabled)?$/i.test(e.name)).map(e=>e.name)
  if(names.length>500)throw new Error('单次最多迁移500个模组，请先整理模组列表');if(!names.length)throw new Error('当前版本没有可迁移的模组')

@@ -1,6 +1,7 @@
 import { scanManagedModDirectory } from './modScan'
 import { resolveResourceDirectory } from './resourceDirectory'
 import { folderOfVersion } from './paths'
+import { findOneClientInstance } from './oneClientInstances'
 /**
  * MOD 更新检测：按 jar 的 sha1 在 Modrinth version_files 批量反查项目，
  * 以实例真实的 MC 版本与加载器为约束取最新兼容版本，支持单个/批量下载替换。
@@ -140,7 +141,7 @@ export function mapUpdateEntries(
 export async function checkModUpdates(versionId: string): Promise<ModUpdateReport> {
   const dir = await modsDirOf(versionId)
   const scanned = await scanManagedModDirectory(dir)
-  const meta = resolveInstanceMetadata(readVersionJson(versionId), (id) => {
+  const meta = findOneClientInstance(folderOfVersion(versionId), versionId) ?? resolveInstanceMetadata(readVersionJson(versionId), (id) => {
     try { return readVersionJson(id) } catch { return undefined }
   })
   const loader = meta.loader
@@ -176,17 +177,21 @@ export async function applyModUpdates(
   fs.mkdirSync(dir, { recursive: true })
   const { assertModsIdle } = await import('./modManagement')
   return withFileJob(dir,undefined,async()=>{
+  const assertCurrent = async () => {
+    if (await modsDirOf(versionId) !== dir) throw new Error('模组目录已变化，请重新选择')
+    await assertModsIdle(dir)
+  }
   const results: Array<{ fileName: string; ok: boolean; error?: string }> = []
   for (const item of items) {
     updateLog.info(`开始更新 ${item.fileName} → ${item.targetName}（实例 ${versionId}，目录 ${dir}）`)
     onItem?.(item.fileName,'start')
     try {
-      await assertModsIdle(dir)
+      await assertCurrent()
       await validateModFile(dir,item.fileName,item.oldSha1)
       const oldHash=await modHash(path.join(dir,item.fileName))
       if(isModLocked(dir,oldHash))throw new Error('此模组已锁定，请解除锁定后更新')
       const name=item.targetName.replace(/\.disabled$/i,'')+(/\.disabled$/i.test(item.fileName)?'.disabled':'')
-      await replaceModFiles(dir,[{oldName:item.fileName,oldSha1:oldHash,name,sha1:item.sha1||'',url:item.url,size:item.size}],async()=>{await assertModsIdle(dir);if(isModLocked(dir,oldHash))throw new Error('此模组已锁定')})
+      await replaceModFiles(dir,[{oldName:item.fileName,oldSha1:oldHash,name,sha1:item.sha1||'',url:item.url,size:item.size}],async()=>{await assertCurrent();if(isModLocked(dir,oldHash))throw new Error('此模组已锁定')})
       transferModLock(dir,oldHash,item.sha1!)
       updateLog.info(`模组更新完成：${item.fileName} → ${name}`)
       onItem?.(item.fileName,'ok');results.push({fileName:item.fileName,ok:true})

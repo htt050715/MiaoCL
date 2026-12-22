@@ -96,11 +96,12 @@ export interface GameFolder {
   name: string
   /** 是否为默认文件夹（承接新安装版本；libraries/assets/runtimes 共享位置） */
   isDefault: boolean
+  externalLauncher?: 'oneclient'
 }
 
 export interface FolderScanResult {
   folder: GameFolder
-  structure: 'minecraft' | 'kamucl' | 'empty' | 'missing'
+  structure: 'minecraft' | 'kamucl' | 'oneclient' | 'empty' | 'missing'
   status: 'ready' | 'warning' | 'error'
   versions: InstalledVersion[]
   errors: string[]
@@ -121,6 +122,15 @@ export interface InstalledVersion {
   isolated?: boolean
   /** 实际游戏目录；由启动与 UI 共用的解析器计算。 */
   gameDirectory?: string
+  /** 由其他启动器管理的 Minecraft 实例。 */
+  externalLauncher?: 'oneclient'
+  externalName?: string
+  /** 外部启动器为此实例指定的模组目录。 */
+  modsDirectory?: string
+  /** Separate OneClient root for shared resource and shader packs. */
+  sharedPacksDirectory?: string
+  /** OneClient 的原始加载器标签（用于显示 Ornithe 等非 MiaoCL 加载器）。 */
+  externalLoaderName?: string
   isolationReason?: 'explicit' | 'configured-path' | 'modpack' | 'detected-content' | 'shared'
   /** 下载未完成的残缺版本（json 在但客户端 jar 缺失/有 .part 残留），不算正常已安装 */
   incomplete?: boolean

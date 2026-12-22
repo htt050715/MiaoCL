@@ -23,18 +23,22 @@ export function registerInstanceCenterIpc(getWin:()=>BrowserWindow|null){
  ipcMain.handle(IPC.centerSetJvmArgs, (_e, target: InstanceTarget, value: string | null, profile?: HeapProfile) => center.setInstanceJvmArgs(target, value, profile))
  ipcMain.handle(IPC.centerWorlds,(_e,t:InstanceTarget)=>center.centerWorlds(t))
  ipcMain.handle(IPC.centerScreenshots,(_e,t:InstanceTarget,page:number)=>center.centerScreenshots(t,page))
- ipcMain.handle(IPC.centerBackups,(_e,t:InstanceTarget)=>instanceBackups(center.centerTarget(t).dir).list())
+ ipcMain.handle(IPC.centerBackups,async(_e,t:InstanceTarget)=>{const c=center.centerContentTarget(t);const records=await instanceBackups(c.dir).list();return c.external?records.filter(b=>b.metadata?.type==='world'):records})
  ipcMain.handle(IPC.centerDiagnose,(_e,t:InstanceTarget)=>task('检查实例运行环境',(signal,progress)=>diagnoseInstance(t,signal,progress)))
  ipcMain.handle('center:dependencyPlan',(_e,t:InstanceTarget,name:string)=>{const c=center.centerTarget(t);return planMissingDependencies(c.target.id,c.folder,name)})
  ipcMain.handle('center:dependencyApply',(_e,id:string,confirmed:boolean)=>task('补充必要前置',(signal,progress)=>applyMissingDependencies(id,confirmed===true,signal,done=>progress(done,1,'下载并校验必要前置'))))
  ipcMain.handle(IPC.centerOperation,async(_e,o:InstanceOperation&{planId?:string})=>{
-  const c=center.centerTarget(o.target)
+  const c=center.centerContentTarget(o.target)
+  if (c.external && (o.kind === 'clone' || o.kind === 'repair' || (o.kind === 'backup' && !o.world))) {
+    throw new Error('此实例由 OneClient 管理，仅支持管理游戏内容和存档')
+  }
   switch(o.kind){
    case 'backup':return task(o.world?'备份存档':'备份实例',(s,p)=>center.backupInstance(c.target,o.world?'存档手动备份':'实例手动备份',false,o.world,s,p))
    case 'clone':return task('复制实例',(s,p)=>center.cloneInstance(c.target,o.name||'',o.destinationFolder||c.folder,o.saves!==false,o.screenshots===true,s,p))
    case 'restore':{
     if(!o.backupId)throw new Error('请选择备份')
     const m=await instanceBackups(c.dir).read(o.backupId)
+    if(c.external&&m.metadata?.type!=='world')throw new Error('OneClient 实例仅支持恢复存档')
     if(m.metadata?.type==='world')return task('恢复存档',(s,p)=>center.restoreWorld(c.target,o.backupId!,o.name||'',o.overwrite===true,s,p))
     if(o.overwrite)return task('覆盖恢复实例',(s,p)=>center.restoreInstanceInPlace(c.target,o.backupId!,s,p))
     return task('恢复实例',(s,p)=>center.cloneInstance(c.target,o.name||'',o.destinationFolder||c.folder,true,true,s,p,o.backupId))
@@ -51,7 +55,7 @@ export function registerInstanceCenterIpc(getWin:()=>BrowserWindow|null){
   }
  })
  ipcMain.handle(IPC.centerFile,async(_e,t:InstanceTarget,kind:'world'|'screenshot'|'preview'|'directory',id:string,save=false)=>{
-  const c=center.centerTarget(t)
+  const c=center.centerContentTarget(t)
   let file=c.dir
   if(kind==='world'){center.validateInstanceName(id);file=await safePath(c.dir,'saves/'+id)}
   else if(kind==='screenshot'||kind==='preview'){center.validateInstanceName(id);if(!/\.png$/i.test(id))throw new Error('仅支持 PNG 截图');file=await safePath(c.dir,'screenshots/'+id)}

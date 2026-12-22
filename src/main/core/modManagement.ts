@@ -1,3 +1,5 @@
+import { externalGameUsesDirectory } from './gameDirectoryUse'
+import { findOneClientInstance, oneClientResourceDirectory } from './oneClientInstances'
 import { protectModChange } from './changeProtection'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -18,9 +20,14 @@ import { modHash, safeModName, validateModFile, replaceModFiles, type ModReplace
 import { ModPlanStore } from './modPlanStore'
 const MR='https://api.modrinth.com/v2'
 async function json(url:string,body?:unknown,headers:Record<string,string>={}){const r=await httpFetch(url,{method:body?'POST':'GET',headers:{'User-Agent':'KAMUCL (github.com/kamubaba-i/KAMUCL)','Content-Type':'application/json',...headers},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(15000)});if(!r.ok)throw new Error('社区请求失败 HTTP '+r.status);return r.json() as Promise<any>}
-export async function assertModsIdle(dir:string){const running=getRunningVersionIds();for(const v of listAllInstalled().filter(v=>running.has(v.id))){const other=await resolveResourceDirectory(v.folder||gameDir(),v.id,'mods');if(path.resolve(other).toLowerCase()===path.resolve(dir).toLowerCase())throw new Error('使用该模组目录的游戏正在运行，请先退出游戏')}}
+export async function assertModsIdle(dir:string){
+ const parent=path.dirname(dir),clusters=path.dirname(parent)
+ const external=path.basename(clusters)==='clusters'?findOneClientInstance(path.dirname(clusters),path.basename(parent)):undefined
+ if (external && oneClientResourceDirectory(external, 'mods') === dir && await externalGameUsesDirectory(external.gameDirectory!)) throw new Error('OneClient 游戏正在使用此模组目录，请退出游戏后重试')
+ const running=getRunningVersionIds();for(const v of listAllInstalled().filter(v=>!v.externalLauncher&&running.has(v.id))){const other=await resolveResourceDirectory(v.folder||gameDir(),v.id,'mods');if(path.resolve(other).toLowerCase()===path.resolve(dir).toLowerCase())throw new Error('使用该模组目录的游戏正在运行，请先退出游戏')}
+}
 export async function modCatalog(versionId:string,folder:string):Promise<ManagedMod[]>{const dir=await resolveResourceDirectory(folder,versionId,'mods');const entries=await scanManagedModDirectory(dir,'catalog');return entries.map(i=>({fileName:i.fileName,modId:i.id,name:i.name||i.fileName,version:i.version||'',sha1:i.sha1,fingerprint:i.fingerprint,identity:i.sha1?modIdentity(dir,i.sha1):undefined,locked:i.sha1?isModLocked(dir,i.sha1):false,error:i.error}))}
-export async function setModsEnabled(versionId:string,folder:string,names:string[],enabled:boolean):Promise<ModOperationResult[]>{const dir=await resolveResourceDirectory(folder,versionId,'mods');return withFileJob(dir,undefined,async()=>{await assertModsIdle(dir);if(!Array.isArray(names)||names.length>10000)throw new Error('单次最多处理10000个模组');const validNames=[...new Set(names)].filter(n=>{try{safeModName(n);return true}catch{return false}});if(validNames.length)await protectModChange(dir,validNames.flatMap(n=>[n,n.replace(/\.disabled$/i,'')+(enabled?'':'.disabled')]),'批量启停模组前');const result:ModOperationResult[]=[];for(const name of [...new Set(names)]){try{safeModName(name);const base=name.replace(/\.disabled$/i,''),target=base+(enabled?'':'.disabled');if(!fs.existsSync(path.join(dir,name))&&fs.existsSync(path.join(dir,target))){await validateModFile(dir,target);result.push({fileName:name,name:target,ok:true});continue}await validateModFile(dir,name);if(name!==target){if(fs.existsSync(path.join(dir,target)))throw new Error('目标文件已存在，未覆盖');await fs.promises.copyFile(path.join(dir,name),path.join(dir,target),fs.constants.COPYFILE_EXCL);try{await fs.promises.unlink(path.join(dir,name))}catch(e){await fs.promises.unlink(path.join(dir,target));throw e}}result.push({fileName:name,name:target,ok:true})}catch(e){result.push({fileName:name,ok:false,error:String(e)})}}return result})}
+export async function setModsEnabled(versionId:string,folder:string,names:string[],enabled:boolean):Promise<ModOperationResult[]>{const dir=await resolveResourceDirectory(folder,versionId,'mods');return withFileJob(dir,undefined,async()=>{if(await resolveResourceDirectory(folder,versionId,'mods')!==dir)throw new Error('模组目录已变化，请重新选择');await assertModsIdle(dir);if(!Array.isArray(names)||names.length>10000)throw new Error('单次最多处理10000个模组');const validNames=[...new Set(names)].filter(n=>{try{safeModName(n);return true}catch{return false}});if(validNames.length)await protectModChange(dir,validNames.flatMap(n=>[n,n.replace(/\.disabled$/i,'')+(enabled?'':'.disabled')]),'批量启停模组前');const result:ModOperationResult[]=[];for(const name of [...new Set(names)]){try{safeModName(name);const base=name.replace(/\.disabled$/i,''),target=base+(enabled?'':'.disabled');if(!fs.existsSync(path.join(dir,name))&&fs.existsSync(path.join(dir,target))){await validateModFile(dir,target);result.push({fileName:name,name:target,ok:true});continue}await validateModFile(dir,name);if(name!==target){if(fs.existsSync(path.join(dir,target)))throw new Error('目标文件已存在，未覆盖');await fs.promises.copyFile(path.join(dir,name),path.join(dir,target),fs.constants.COPYFILE_EXCL);try{await fs.promises.unlink(path.join(dir,name))}catch(e){await fs.promises.unlink(path.join(dir,target));throw e}}result.push({fileName:name,name:target,ok:true})}catch(e){result.push({fileName:name,ok:false,error:String(e)})}}return result})}
 export async function identify(dir:string,mods:ManagedMod[]):Promise<void>{
  const missing=mods.filter(m=>m.sha1&&modIdentity(dir,m.sha1).startsWith('sha1:'));if(!missing.length)return
  const byHash:Record<string,any>={}
@@ -32,7 +39,7 @@ export async function identify(dir:string,mods:ManagedMod[]):Promise<void>{
 }
 export async function lockMods(versionId:string,folder:string,names:string[],locked:boolean):Promise<ModOperationResult[]>{const dir=await resolveResourceDirectory(folder,versionId,'mods');return withFileJob(dir,undefined,async()=>{const mods=(await modCatalog(versionId,folder)).filter(m=>names.includes(m.fileName));try{await identify(dir,mods)}catch{/* Hash identity remains stable when offline. */}return Promise.all(names.map(async name=>{try{safeModName(name);const m=mods.find(m=>m.fileName===name);if(!m?.sha1)throw new Error('无法校验模组文件');await validateModFile(dir,name,m.sha1);setModLocked(dir,m.sha1,locked);return {fileName:name,ok:true}}catch(e){return {fileName:name,ok:false,error:String(e)}}}))})}
 const choices=new ModPlanStore<{value:ModVersionChoices;dir:string;folder:string;versionId:string;mods:ManagedMod[]}>()
-const changes=new ModPlanStore<{view:ModChangePlan;sourceId:string;dir:string;replacements:ModReplacement[];mods:ManagedMod[];lockHash:string}>()
+const changes=new ModPlanStore<{view:ModChangePlan;sourceId:string;dir:string;folder:string;versionId:string;replacements:ModReplacement[];mods:ManagedMod[];lockHash:string}>()
 const dependencyChanges=new ModPlanStore<{dir:string;replacements:ModReplacement[];mods:ManagedMod[]}>()
 /** Closing a list also retires its unused plans; running transactions finish
  * against their own leases before those snapshots are actually released. */
@@ -45,7 +52,7 @@ function compatible(f:CommunityFile,mc:string,loader:string){return /^https:\/\/
 export async function modVersionChoices(versionId:string,folder:string,fileName:string){safeModName(fileName);return versionChoices(versionId,folder,fileName)}
 export const fabricApiVersionChoices=(versionId:string,folder:string)=>versionChoices(versionId,folder)
 async function versionChoices(versionId:string,folder:string,fileName?:string):Promise<ModVersionChoices>{
- const meta=await withGameFolder(folder,()=>resolveInstanceMetadata(readVersionJson(versionId),id=>{try{return readVersionJson(id)}catch{return undefined}}))
+ const meta=findOneClientInstance(folder, versionId) ?? withGameFolder(folder,()=>resolveInstanceMetadata(readVersionJson(versionId),id=>{try{return readVersionJson(id)}catch{return undefined}}))
  if(!meta.mcVersion||!meta.loader)throw new Error('实例缺少游戏或加载器版本信息')
  const fabricApi=fileName===undefined
  if(fabricApi&&meta.loader!=='fabric')throw new Error('此功能仅适用于 Fabric 客户端')
@@ -81,13 +88,18 @@ export async function planModVersionChange(id:string,fileId:string):Promise<ModC
  try{if(file.source==='modrinth')changelog=(await json(MR+'/version/'+encodeURIComponent(file.fileId))).changelog||changelog;else if(file.projectId){const channel=cfChannel();changelog=(await json(channel.base+'/mods/'+file.projectId+'/files/'+file.fileId+'/changelog',undefined,channel.key?{'x-api-key':channel.key}:{})).data||changelog}}catch{changelog='版本说明暂时无法获取，不影响已校验的适配文件选择'}
  // Discard/expiry can overtake remote dependency or changelog responses.
  if(choices.get(id)!==c)throw new Error('版本列表已关闭或过期，请重新打开')
- const view:ModChangePlan={id:crypto.randomUUID(),fileName:mod.fileName,target:file,files,warnings,changelog:String(changelog).replace(/<[^>]*>/g,'').slice(0,20000)};changes.set(view.id,{view,sourceId:id,dir:c.dir,replacements,mods:c.mods,lockHash:mod.sha1});return view
+ const view:ModChangePlan={id:crypto.randomUUID(),fileName:mod.fileName,target:file,files,warnings,changelog:String(changelog).replace(/<[^>]*>/g,'').slice(0,20000)};changes.set(view.id,{view,sourceId:id,dir:c.dir,folder:c.folder,versionId:c.versionId,replacements,mods:c.mods,lockHash:mod.sha1});return view
 }
 async function validateSnapshot(dir:string,mods:ManagedMod[]){const names=(await fs.promises.readdir(dir)).filter(n=>/\.jar(?:\.disabled)?$/i.test(n)).sort();if(JSON.stringify(names)!==JSON.stringify(mods.map(m=>m.fileName).sort()))throw new Error('检查后模组列表发生变化，请重新检查');for(const m of mods)await validateModFile(dir,m.fileName,m.sha1)}
 export async function applyModVersionChange(id:string,confirmed:boolean){
  const c=changes.get(id);if(!c)throw new Error('切换计划已过期');if((c.view.warnings.length||isModLocked(c.dir,c.lockHash))&&confirmed!==true)throw new Error('请确认锁定模组与前置提醒')
  const lease=changes.lease(id);if(!lease)throw new Error('切换计划已过期')
- try{return await withFileJob(c.dir,undefined,async()=>{await assertModsIdle(c.dir);await validateSnapshot(c.dir,c.mods);await replaceModFiles(c.dir,c.replacements,async()=>{await assertModsIdle(c.dir);await validateSnapshot(c.dir,c.mods);if(isModLocked(c.dir,c.lockHash)&&confirmed!==true)throw new Error('模组已锁定，请重新确认')});transferModLock(c.dir,c.lockHash,c.replacements[0].sha1);changes.delete(id);return {ok:true}})}finally{lease.release()}
+ const validate = async () => {
+  if (await resolveResourceDirectory(c.folder,c.versionId,'mods') !== c.dir) throw new Error('模组目录已变化，请重新选择')
+  await assertModsIdle(c.dir);await validateSnapshot(c.dir,c.mods)
+  if(isModLocked(c.dir,c.lockHash)&&confirmed!==true)throw new Error('模组已锁定，请重新确认')
+ }
+ try{return await withFileJob(c.dir,undefined,async()=>{await validate();await replaceModFiles(c.dir,c.replacements,validate);transferModLock(c.dir,c.lockHash,c.replacements[0].sha1);changes.delete(id);return {ok:true}})}finally{lease.release()}
 }
 
 /** Resolve required files from the exact installed release, never from a name search. */

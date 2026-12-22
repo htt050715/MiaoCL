@@ -19,6 +19,9 @@ import { instanceDirectoryState, setNewInstanceIsolation } from './instances'
 import { installVersion, scanInstalledFolder, type VersionJson } from './versions'
 import { throwIfCancelled } from './tasks'
 import { withGameFolder } from './paths'
+import { oneClientDirectory, isOneClientDataRoot, oneClientResourceDirectory } from './oneClientInstances'
+import { externalGameUsesDirectory } from './gameDirectoryUse'
+import { withFileJob } from './fileJobs'
 
 const MAX_LEVEL_DAT = 32 * 1024 * 1024
 const MAX_ARCHIVE_ENTRIES = 250_000
@@ -635,6 +638,7 @@ async function importWorldInFolder(
   throwIfCancelled(signal)
   try {
     if (options.newInstance) {
+      if (isOneClientDataRoot(targetFolder)) throw new Error('请选择 MiaoCL 的游戏文件夹创建实例')
       const minecraftVersion = options.newInstance.minecraftVersion.trim()
       const instanceName = cleanLeafName(options.newInstance.instanceName, '实例名称')
       if (!minecraftVersion) throw new Error('新实例必须指定 Minecraft 版本')
@@ -672,76 +676,90 @@ async function importWorldInFolder(
       throw new Error(`存档版本为 ${candidate.minecraftVersion}，目标实例为 ${installed.mcVersion}，需要明确确认跨版本导入`)
     }
 
-    const json = readVersionJsonIn(targetFolder, versionId)
-    const gameDirectory = instanceDirectoryState(versionId, json, targetFolder).path
-    const saves = path.join(gameDirectory, 'saves')
-    const destination = path.join(saves, worldName)
-    if (fs.existsSync(destination)) throw new Error(`目标实例已存在同名存档：${worldName}`)
-
-    const transaction = path.join(gameDirectory, `.world-import-${crypto.randomUUID()}`)
-    const stagedWorld = path.join(transaction, 'world')
-    let copied = 0
-    const update = (): void => {
-      copied++
-      if (copied % 16 === 0 || copied === candidate.fileCount) {
-        const ratio = candidate.fileCount ? copied / candidate.fileCount : 1
-        emit({
-          stage: 'world',
-          progress: ratio,
-          overall: (createdInstance ? 0.65 : 0.05) + ratio * (createdInstance ? 0.32 : 0.9),
-          text: `导入存档文件 ${copied}/${candidate.fileCount}`
-        })
-      }
+    const external = installed.externalLauncher === 'oneclient'
+    const gameDirectory = external ? installed.gameDirectory! : instanceDirectoryState(versionId, readVersionJsonIn(targetFolder, versionId), targetFolder).path
+    const checkExternal = async () => {
+      if (external && await externalGameUsesDirectory(gameDirectory)) throw new Error('OneClient 游戏正在使用此目录，请退出游戏后重试')
     }
-    const committed: string[] = []
-    try {
-      await fs.promises.mkdir(stagedWorld, { recursive: true })
-      if (info.sourceType === 'folder') {
-        const sourceRoot = safeFolderCandidate(info.sourcePath, candidate.id)
-        await copyFolderWorld(sourceRoot, stagedWorld, signal, update)
-      } else {
-        await extractZipWorld(info.sourcePath, candidate.id, stagedWorld, signal, update)
-      }
-      throwIfCancelled(signal)
-      await fs.promises.mkdir(saves, { recursive: true })
+    return await withFileJob(gameDirectory, signal, async () => {
+      await checkExternal()
+      const saves = external ? oneClientDirectory(targetFolder, path.join(gameDirectory, 'saves')) : path.join(gameDirectory, 'saves')
+      const destination = path.join(saves, worldName)
       if (fs.existsSync(destination)) throw new Error(`目标实例已存在同名存档：${worldName}`)
-      await fs.promises.rename(stagedWorld, destination)
-      committed.push(destination)
 
-      // resources.zip 位于世界根时 Minecraft 会随世界自动使用；外置资源包只安装
-      // 已验证同时含 pack.mcmeta 与 assets/ 的目录，并用新名称避免覆盖。
-      const installedResourcePacks: string[] = []
-      if (info.sourceType === 'zip' && candidate.resourcePacks.length) {
-        const packsDir = path.join(gameDirectory, 'resourcepacks')
-        await fs.promises.mkdir(packsDir, { recursive: true })
-        for (const pack of candidate.resourcePacks) {
-          throwIfCancelled(signal)
-          const staged = path.join(transaction, 'packs', cleanLeafName(pack.name, '资源包名称'))
-          await fs.promises.mkdir(staged, { recursive: true })
-          await extractZipWorld(info.sourcePath, pack.id, staged, signal, () => undefined)
-          const finalName = uniqueName(packsDir, cleanLeafName(pack.name, '资源包名称'))
-          const finalPath = path.join(packsDir, finalName)
-          await fs.promises.rename(staged, finalPath)
-          committed.push(finalPath)
-          installedResourcePacks.push(finalName)
+      const transaction = path.join(gameDirectory, `.world-import-${crypto.randomUUID()}`)
+      const stagedWorld = path.join(transaction, 'world')
+      let copied = 0
+      const update = (): void => {
+        copied++
+        if (copied % 16 === 0 || copied === candidate.fileCount) {
+          const ratio = candidate.fileCount ? copied / candidate.fileCount : 1
+          emit({
+            stage: 'world',
+            progress: ratio,
+            overall: (createdInstance ? 0.65 : 0.05) + ratio * (createdInstance ? 0.32 : 0.9),
+            text: `导入存档文件 ${copied}/${candidate.fileCount}`
+          })
         }
       }
-      emit({ stage: 'done', progress: 1, overall: 1, text: `存档「${worldName}」导入完成` })
-      return {
-        versionId,
-        worldName,
-        worldDirectory: destination,
-        installedResourcePacks,
-        createdInstance
+      const committed: string[] = []
+      try {
+        await fs.promises.mkdir(stagedWorld, { recursive: true })
+        if (info.sourceType === 'folder') {
+          const sourceRoot = safeFolderCandidate(info.sourcePath, candidate.id)
+          await copyFolderWorld(sourceRoot, stagedWorld, signal, update)
+        } else {
+          await extractZipWorld(info.sourcePath, candidate.id, stagedWorld, signal, update)
+        }
+        throwIfCancelled(signal)
+        await checkExternal()
+        if (external) {
+          const current = scanInstalledFolder(targetFolder).versions.find(item => item.id === versionId)
+          if (!current?.externalLauncher || current.gameDirectory !== gameDirectory) throw new Error('OneClient 实例目录已变化，请重新选择')
+          oneClientDirectory(targetFolder, saves)
+        }
+        await fs.promises.mkdir(saves, { recursive: true })
+        if (fs.existsSync(destination)) throw new Error(`目标实例已存在同名存档：${worldName}`)
+        await fs.promises.rename(stagedWorld, destination)
+        committed.push(destination)
+
+        // resources.zip 位于世界根时 Minecraft 会随世界自动使用；外置资源包只安装
+        // 已验证同时含 pack.mcmeta 与 assets/ 的目录，并用新名称避免覆盖。
+        const installedResourcePacks: string[] = []
+        if (info.sourceType === 'zip' && candidate.resourcePacks.length) {
+          const packsPath = path.join(gameDirectory, 'resourcepacks')
+          const packsDir = external ? oneClientResourceDirectory(installed, 'resourcepacks') : packsPath
+          if (external && packsDir !== packsPath && await externalGameUsesDirectory(path.dirname(packsDir))) throw new Error('OneClient 游戏正在使用共享资源包目录，请退出游戏后重试')
+          await fs.promises.mkdir(packsDir, { recursive: true })
+          for (const pack of candidate.resourcePacks) {
+            throwIfCancelled(signal)
+            const staged = path.join(transaction, 'packs', cleanLeafName(pack.name, '资源包名称'))
+            await fs.promises.mkdir(staged, { recursive: true })
+            await extractZipWorld(info.sourcePath, pack.id, staged, signal, () => undefined)
+            const finalName = uniqueName(packsDir, cleanLeafName(pack.name, '资源包名称'))
+            const finalPath = path.join(packsDir, finalName)
+            await fs.promises.rename(staged, finalPath)
+            committed.push(finalPath)
+            installedResourcePacks.push(finalName)
+          }
+        }
+        emit({ stage: 'done', progress: 1, overall: 1, text: `存档「${worldName}」导入完成` })
+        return {
+          versionId,
+          worldName,
+          worldDirectory: destination,
+          installedResourcePacks,
+          createdInstance
+        }
+      } catch (error) {
+        for (const item of committed.reverse()) {
+          await fs.promises.rm(item, { recursive: true, force: true }).catch(() => undefined)
+        }
+        throw error
+      } finally {
+        await fs.promises.rm(transaction, { recursive: true, force: true }).catch(() => undefined)
       }
-    } catch (error) {
-      for (const item of committed.reverse()) {
-        await fs.promises.rm(item, { recursive: true, force: true }).catch(() => undefined)
-      }
-      throw error
-    } finally {
-      await fs.promises.rm(transaction, { recursive: true, force: true }).catch(() => undefined)
-    }
+    })
   } catch (error) {
     if (createdInstanceDir) {
       await fs.promises.rm(createdInstanceDir, { recursive: true, force: true }).catch(() => undefined)

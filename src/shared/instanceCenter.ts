@@ -15,6 +15,9 @@ export interface DiagnosticFinding {
 export interface InstanceOverview {
   target: InstanceTarget; directory: string; shared: boolean; name: string
   mcVersion: string; loader?: string; running: boolean; roots: string[]
+  externalLauncher?: 'oneclient'
+  modsDirectory?: string
+  sharesPacks?: boolean
   jvmArgs?: string
   heapProfile?: HeapProfile
 }

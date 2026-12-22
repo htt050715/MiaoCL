@@ -1,12 +1,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { InstalledVersion } from '../../shared/types'
+import { oneClientResourceDirectory } from './oneClientInstances'
 
 /** The validated scanner target carries the actual --gameDir, including isolation. */
 export function importResourceFiles(files: string[], target: InstalledVersion, kind: string): number {
   if (!['mods', 'resourcepacks', 'shaderpacks'].includes(kind) || !target.gameDirectory) throw new Error('无效资源目录')
   if (!files.length) throw new Error('请拖入资源文件')
-  const dir = path.join(target.gameDirectory, kind)
+  const dir = target.externalLauncher ? oneClientResourceDirectory(target, kind) : path.join(target.gameDirectory, kind)
   const names = new Set<string>()
   const copies = files.map(file => {
     const name = path.basename(file), stat = fs.statSync(file), dest = path.join(dir, name)

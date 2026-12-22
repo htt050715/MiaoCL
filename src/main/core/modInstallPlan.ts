@@ -1,3 +1,5 @@
+import { oneClientResourceDirectory } from './oneClientInstances'
+import { externalGameUsesDirectory } from './gameDirectoryUse'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -38,7 +40,7 @@ export function missingRequirements(mods: ModInfo[], target: InstalledVersion, a
   return mods.flatMap(mod => requirementsFor(mod, target)).filter(dep => !available.some(mod => provided(mod).some(p => p.id === dep.id && matchesVersionRange(dep.range, p.version))))
 }
 function installedMods(target: InstalledVersion): ModInfo[] {
-  const dir = path.join(target.gameDirectory!, 'mods')
+  const dir = (target.externalLauncher ? oneClientResourceDirectory(target, 'mods') : path.join(target.gameDirectory!, 'mods'))
   if (!fs.existsSync(dir)) return []
   return fs.readdirSync(dir).filter(f => f.toLowerCase().endsWith('.jar')).map(f => parseModFile(path.join(dir, f))).filter(m => !m.error)
 }
@@ -142,7 +144,7 @@ export async function executeModPlan(id: string, includeDependencies: boolean, r
   const created: string[] = []
   try {
     const target = revalidate(plan.view.target)
-    if (target.gameDirectory !== plan.view.target.gameDirectory) throw new Error('实例隔离目录已变更，请重新解析')
+    if (target.gameDirectory !== plan.view.target.gameDirectory || target.modsDirectory !== plan.view.target.modsDirectory) throw new Error('实例隔离目录已变更，请重新解析')
     let installed = installedMods(target)
     const rootMods = plan.roots.map(parseModFile)
     const staged = [...rootMods]
@@ -156,7 +158,7 @@ export async function executeModPlan(id: string, includeDependencies: boolean, r
       if (!installed.some(m => provided(m).some(p => p.id === mod.id))) staged.push(mod)
     }
     const current = revalidate(plan.view.target)
-    if (current.gameDirectory !== target.gameDirectory) throw new Error('下载期间实例目录发生变化，未安装任何 MOD')
+    if (current.gameDirectory !== target.gameDirectory || current.modsDirectory !== target.modsDirectory) throw new Error('下载期间实例目录发生变化，未安装任何 MOD')
     installed = installedMods(current)
     for (const mod of staged) if (!modMatchesInstance(mod, current)) throw new Error(`${mod.name} 的兼容性已变化，请重新解析`)
     const missing = missingRequirements(staged, target, [...staged, ...installed])
@@ -171,7 +173,8 @@ export async function executeModPlan(id: string, includeDependencies: boolean, r
       }
       accepted.push(mod)
     }
-    const dir = path.join(target.gameDirectory!, 'mods'); fs.mkdirSync(dir, { recursive: true })
+    if (current.externalLauncher && await externalGameUsesDirectory(current.gameDirectory!)) throw new Error('OneClient 游戏正在使用此目录，请退出游戏后重试')
+    const dir = current.externalLauncher ? oneClientResourceDirectory(current, 'mods') : path.join(current.gameDirectory!, 'mods'); fs.mkdirSync(dir, { recursive: true })
     for (const mod of accepted) {
       signal?.throwIfAborted()
       const dest = path.join(dir, path.basename(mod.fileName))

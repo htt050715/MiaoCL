@@ -114,7 +114,12 @@ const migrationOpen=ref(false)
 const updateIcons=ref<Record<string,string>>({})
 
 /** 中间省略的路径：versions/neo…2.0.75/mods */
-const fullPath = computed(() => currentVersion.value?.gameDirectory ? currentVersion.value.gameDirectory + '/' + props.rel : effectiveRel.value)
+const fullPath = computed(() => {
+  const v = currentVersion.value
+  if (v?.externalLauncher && props.rel === 'mods') return v.modsDirectory || ''
+  const directory = v?.sharedPacksDirectory ?? v?.gameDirectory
+  return directory ? directory + '/' + props.rel : effectiveRel.value
+})
 const displayPath = computed(() => fullPath.value.length > 80 ? fullPath.value.slice(0,38) + '…' + fullPath.value.slice(-36) : fullPath.value)
 const pageMods = computed(() => visibleEntries.value.filter(isModEntry).map(e => e.name))
 const pageChecked = computed(() => pageSelection(pageMods.value, selection.value))
@@ -123,7 +128,8 @@ const resourceCount = computed(() => props.rel === 'mods' ? entries.value.filter
 const readableName = (e: FsEntry) => props.rel === 'resourcepacks' ? resourceDisplayName(e.name) : e.name
 
 async function copyPath() {
-  const ok = await copyText(currentVersion.value?.gameDirectory ? currentVersion.value.gameDirectory + '/' + props.rel : effectiveRel.value)
+  if (!fullPath.value) return
+  const ok = await copyText(fullPath.value)
   toast(ok ? '已复制完整路径' : '复制失败', ok ? 'success' : 'error')
 }
 
@@ -312,7 +318,7 @@ async function applyUpdates(fileNames: string[]) {
     }
     const failed = results.filter((r) => !r.ok)
     if (failed.length) toast(`${failed.length} 个更新失败：${failed[0].error ?? ''}`, 'error')
-    if (updatePanel.report.entries.length === 0) updatePanel.open = false
+    if (updatePanel.report?.entries.length === 0) updatePanel.open = false
   } catch (e) {
     if(operation===updateOperation)for(const target of targets){updatePanel.itemState[target.fileName]='error';updatePanel.itemError[target.fileName]=errText(e)}
     toast('更新失败：' + errText(e), 'error')
@@ -334,10 +340,10 @@ function toggleUpdateSelect(fileName: string, checked: boolean) {
     <header class="fm-head">
       <div data-ui="FileManager:9ace27a3aaa9" class="page-head fm-head-left"><h1 data-ui="FileManager:72e6bc71f100" class="page-title">{{ props.title }} <small v-if="currentVersion && !loading">{{ resourceCount }}</small></h1></div>
       <div data-ui="FileManager:7a94152a1114" class="fm-actions">
-        <button v-if="props.rel==='mods' && currentVersion?.loader==='fabric'" class="btn btn-ghost" data-ui="mods:fabric-api" :disabled="batchBusy" @click="fabricApiTarget={...currentVersion}">Fabric API 版本</button>
+        <button v-if="props.rel==='mods' && currentVersion?.loader==='fabric' && !currentVersion.externalLauncher" class="btn btn-ghost" data-ui="mods:fabric-api" :disabled="batchBusy" @click="fabricApiTarget={...currentVersion}">Fabric API 版本</button>
         <button v-if="props.rel === 'mods'" class="btn btn-gold" :disabled="updatePanel.checking || !currentVersion" @click="onCheckUpdates">{{ updatePanel.checking ? '检测中…' : '检测更新' }}</button>
         <button class="btn" :class="props.rel === 'shaderpacks' ? 'btn-gold' : 'btn-ghost'" :disabled="opening || !currentVersion" @click="onOpenDir">{{ props.openLabel }}</button>
-        <details data-ui="FileManager:4aeae736e670" v-if="props.rel === 'mods'" class="file-more" @keydown.esc="($event.currentTarget as HTMLDetailsElement).open=false"><summary class="btn btn-ghost" aria-label="模组管理更多操作">更多</summary><div data-ui="FileManager:bd84b9640929" class="file-more-actions" @click="($event.currentTarget as HTMLElement).closest('details')?.removeAttribute('open')"><button class="btn btn-ghost" :disabled="!currentVersion" @click="migrationOpen=true">版本迁移</button><button class="btn btn-ghost" :disabled="!currentVersion" @click="dupOpen=true">清理重复</button></div></details>
+        <details data-ui="FileManager:4aeae736e670" v-if="props.rel === 'mods'" class="file-more" @keydown.esc="($event.currentTarget as HTMLDetailsElement).open=false"><summary class="btn btn-ghost" aria-label="模组管理更多操作">更多</summary><div data-ui="FileManager:bd84b9640929" class="file-more-actions" @click="($event.currentTarget as HTMLElement).closest('details')?.removeAttribute('open')"><button v-if="!currentVersion?.externalLauncher" class="btn btn-ghost" :disabled="!currentVersion" @click="migrationOpen=true">版本迁移</button><button class="btn btn-ghost" :disabled="!currentVersion" @click="dupOpen=true">清理重复</button></div></details>
       </div>
     </header>
     <div v-if="availableVersions.length" class="fm-context">

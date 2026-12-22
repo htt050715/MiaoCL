@@ -96,7 +96,7 @@ export const getSystemInfo = () => invoke<SystemInfo>(IPC.appSystemInfo)
  */
 export const saveSettings = (patch: Partial<Settings>) =>
   invoke<Settings>(IPC.settingsSet, JSON.parse(JSON.stringify(patch)) as Partial<Settings>)
-export const selectDir = () => invoke<string | null>(IPC.appSelectDir)
+export const selectDir = (oneClient = false) => invoke<string | null>(IPC.appSelectDir, oneClient)
 export const selectImage = () => invoke<string | null>(IPC.appSelectImage)
 export const importBackground = () => invoke<Settings | null>(IPC.appearanceImportBackground)
 export const importBackgroundMulti = () => invoke<Settings | null>(IPC.appearanceImportBackgroundMulti)
@@ -167,10 +167,10 @@ export const cleanupPartialInstall = (id: string, folder?: string) =>
 // ---------------- 游戏文件夹管理 ----------------
 export const listFolders = () =>
   invoke<{ folders: GameFolder[]; active: string }>(IPC.foldersList)
-export const addFolder = (path: string) =>
+export const addFolder = (path: string, oneClientOnly = false) =>
   invoke<{ folders: GameFolder[]; folder: GameFolder; structure: FolderScanResult['structure'] }>(
     IPC.foldersAdd,
-    path
+    path, oneClientOnly
   )
 export const removeFolder = (path: string) => invoke<GameFolder[]>(IPC.foldersRemove, path)
 export const renameFolder = (path: string, displayName: string) =>

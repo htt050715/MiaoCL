@@ -57,6 +57,7 @@ import {
   withGameFolder
 } from './paths'
 import { ensureInstanceThumbnail, removeInstanceThumbnail } from './appearanceAssets'
+import { listOneClientInstances } from './oneClientInstances'
 
 export type ProgressEmit = (e: ProgressEvent) => void
 
@@ -781,7 +782,8 @@ export function scanInstalledFolder(folder: string, onlyId?: string): {
   const errors: string[] = []
   const root = path.resolve(folder)
   const dir = path.join(root, 'versions')
-  if (!fs.existsSync(dir)) return { versions: out, errors }
+  const external = listOneClientInstances(root, onlyId)
+  if (!fs.existsSync(dir)) return { versions: sortInstalled(external), errors }
   let entries: fs.Dirent[]
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory() && (!onlyId || entry.name === onlyId))
@@ -844,7 +846,7 @@ export function scanInstalledFolder(folder: string, onlyId?: string): {
       errors.push(`${name}：版本描述损坏（${error instanceof Error ? error.message : String(error)}）`)
     }
   }
-  return { versions: sortInstalled(out), errors }
+  return { versions: sortInstalled([...out, ...external]), errors }
 }
 
 function sortInstalled(out: InstalledVersion[]): InstalledVersion[] {

@@ -5,6 +5,7 @@ import type { FolderScanResult, GameFolder } from '../../shared/types'
 import { getSettings, saveSettings } from './settings'
 import { canonicalPath, pathIdentity, resolveMinecraftRoot } from './folderPaths'
 import { scanInstalledFolder } from './versions'
+import { isOneClientDataRoot } from './oneClientInstances'
 import { logScope } from './launcherLog'
 
 const folderLog = logScope('folders')
@@ -25,9 +26,13 @@ function normalizedFolders(): GameFolder[] {
     const identity = pathIdentity(resolved)
     if (seen.has(identity)) continue
     seen.add(identity)
-    result.push({ ...folder, path: resolved })
+    const externalLauncher = folder.externalLauncher ?? (isOneClientDataRoot(resolved) ? 'oneclient' : undefined)
+    result.push({ ...folder, path: resolved, externalLauncher, isDefault: folder.isDefault && !externalLauncher })
   }
-  if (result.length && !result.some((folder) => folder.isDefault)) result[0].isDefault = true
+  if (!result.some(folder => folder.isDefault)) {
+    const native = result.find(folder => !folder.externalLauncher)
+    if (native) native.isDefault = true
+  }
   if (result.filter((folder) => folder.isDefault).length > 1) {
     let found = false
     for (const folder of result) {
@@ -64,14 +69,16 @@ export function listGameFolders(): { folders: GameFolder[]; active: string } {
     folders.some((folder, index) =>
       folder.path !== current.folders[index]?.path ||
       folder.name !== current.folders[index]?.name ||
-      folder.isDefault !== current.folders[index]?.isDefault
+      folder.isDefault !== current.folders[index]?.isDefault ||
+      folder.externalLauncher !== current.folders[index]?.externalLauncher
     )
   if (changed) persistFolders(folders, active)
   return { folders, active }
 }
 
-export function addGameFolder(input: string): { folders: GameFolder[]; folder: GameFolder; structure: FolderScanResult['structure'] } {
+export function addGameFolder(input: string, oneClientOnly = false): { folders: GameFolder[]; folder: GameFolder; structure: FolderScanResult['structure'] } {
   const resolved = resolveMinecraftRoot(input)
+  if (oneClientOnly && resolved.structure !== 'oneclient') throw new Error('请选择包含 clusters 的 OneClient 数据目录')
   const current = listGameFolders()
   const duplicate = current.folders.find(
     (folder) => pathIdentity(folder.path) === pathIdentity(resolved.path)
@@ -82,8 +89,9 @@ export function addGameFolder(input: string): { folders: GameFolder[]; folder: G
   }
   const folder: GameFolder = {
     path: resolved.path,
-    name: path.basename(resolved.path) || resolved.path,
-    isDefault: false
+    name: resolved.structure === 'oneclient' ? 'OneClient · ' + path.basename(resolved.path) : path.basename(resolved.path) || resolved.path,
+    isDefault: false,
+    ...(resolved.structure === 'oneclient' ? { externalLauncher: 'oneclient' as const } : {})
   }
   folderLog.info(`登记新游戏文件夹：${folder.path}（结构 ${resolved.structure}）`)
   return {
@@ -117,14 +125,17 @@ export function removeGameFolder(input: string): GameFolder[] {
   folderLog.info(`解除登记游戏文件夹：${target.path}（磁盘文件保留）`)
   let folders = current.folders.filter((folder) => pathIdentity(folder.path) !== identity)
   // 失效/最后一个文件夹也允许解除绑定：移除后自动补回内置默认文件夹，不留死锁
-  if (!folders.length) {
+  if (!folders.some(folder => !folder.externalLauncher && !isOneClientDataRoot(folder.path))) {
     const { app } = require('electron')
     const fallback = path.join(app.getPath('appData'), '.kamucl')
     fs.mkdirSync(fallback, { recursive: true })
-    folders = [{ path: fallback, name: '默认文件夹', isDefault: true }]
+    folders = [{ path: fallback, name: '默认文件夹', isDefault: true }, ...folders]
     folderLog.info(`已移除最后一个文件夹，自动重建内置默认文件夹：${fallback}`)
   }
-  if (target.isDefault) folders[0] = { ...folders[0], isDefault: true }
+  if (target.isDefault) {
+    const next = folders.find(folder => !folder.externalLauncher && !isOneClientDataRoot(folder.path))!
+    next.isDefault = true
+  }
   const nextActive =
     pathIdentity(current.active) === identity
       ? (folders.find((folder) => folder.isDefault) ?? folders[0]).path
@@ -133,12 +144,14 @@ export function removeGameFolder(input: string): GameFolder[] {
 }
 
 export function setDefaultGameFolder(input: string): GameFolder[] {
+  if (isOneClientDataRoot(input)) throw new Error('OneClient 数据目录不可设为默认下载位置')
   const identity = pathIdentity(input)
   const current = listGameFolders()
   const selected = current.folders.find((folder) => pathIdentity(folder.path) === identity)
   if (!selected) {
     throw new Error('文件夹未登记')
   }
+  if (selected.externalLauncher) throw new Error('OneClient 数据目录不可设为默认下载位置')
   assertWritableDownloadFolder(selected.path)
   return persistFolders(
     current.folders.map((folder) => ({
@@ -164,6 +177,7 @@ function assertWritableDownloadFolder(folder: string): void {
 /** Register and select the new download root in one settings commit; existing roots remain registered. */
 export function setDownloadGameFolder(input: string): GameFolder[] {
   const resolved = resolveMinecraftRoot(input)
+  if (resolved.structure === 'oneclient') throw new Error('请通过「绑定 OneClient」管理该目录')
   assertWritableDownloadFolder(resolved.path)
   const current = listGameFolders()
   const identity = pathIdentity(resolved.path)
@@ -202,11 +216,7 @@ export function scanGameFolder(input: string): FolderScanResult {
       durationMs: Date.now() - started
     }
   }
-  const structure = fs.existsSync(path.join(folder.path, '.kamucl'))
-    ? 'kamucl'
-    : fs.existsSync(path.join(folder.path, 'versions'))
-      ? 'minecraft'
-      : 'empty'
+  const structure = isOneClientDataRoot(folder.path) ? 'oneclient' : fs.existsSync(path.join(folder.path, '.kamucl')) ? 'kamucl' : fs.existsSync(path.join(folder.path, 'versions')) ? 'minecraft' : 'empty'
   const scanned = scanInstalledFolder(folder.path)
   if (scanned.errors.length) {
     folderLog.warn(`扫描 ${folder.path} 完成（结构 ${structure}，${scanned.versions.length} 个版本，${scanned.errors.length} 条警告，耗时 ${Date.now() - started}ms）`, new Error(scanned.errors.join('；')))

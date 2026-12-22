@@ -3,6 +3,8 @@ import path from 'node:path'
 import type { InstalledVersion, ModInfo, ModInstallResult } from '../../shared/types'
 import { modMatchesInstance } from '../../shared/modCompatibility'
 import { canonicalPath, pathIdentity } from './folderPaths'
+import { oneClientResourceDirectory } from './oneClientInstances'
+import { externalGameUsesDirectory } from './gameDirectoryUse'
 
 export function scanModTargets(folders: string[], scan: (folder: string) => { versions: InstalledVersion[]; errors: string[] }): { versions: InstalledVersion[]; errors: string[] } {
   const versions: InstalledVersion[] = [], errors: string[] = []
@@ -29,7 +31,8 @@ export function selectModTarget(versions: InstalledVersion[], id: string, folder
 
 /** Revalidate in the main process, and use the scanner's effective --gameDir, not active-folder globals. */
 export async function copyCompatibleMods(files: string[], target: InstalledVersion, parse: (file: string) => ModInfo): Promise<ModInstallResult[]> {
-  const dir = path.join(target.gameDirectory!, 'mods')
+  const dir = target.externalLauncher ? oneClientResourceDirectory(target, 'mods') : path.join(target.gameDirectory!, 'mods')
+  if (target.externalLauncher && await externalGameUsesDirectory(target.gameDirectory!)) throw new Error('OneClient 游戏正在使用此目录，请退出游戏后重试')
   const results: ModInstallResult[] = []
   for (const file of files) {
     const name = path.basename(file)

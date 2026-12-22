@@ -5,6 +5,7 @@ import ContentSkeleton from '../components/ContentSkeleton.vue'
 import { catalogSession } from '../catalogCache'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
+  addFolder,
   cleanupPartialInstall,
   errText,
   formatSpeed,
@@ -27,6 +28,7 @@ import {
   saveSettings,
   scanFolder,
   selectDir,
+  setActiveFolder,
   setDefaultFolder,
   setDownloadFolder,
   setVersionIsolation,
@@ -297,6 +299,24 @@ async function addGameFolder() {
   } finally {
     folderBusy.value = false
   }
+}
+
+async function bindOneClient() {
+  const selected = await selectDir(true)
+  if (!selected) return
+  folderBusy.value = true
+  try {
+    const result = await addFolder(selected, true)
+    folders.value = result.folders
+    await setActiveFolder(result.folder.path)
+    store.settings = await getSettings()
+    activeFolder.value = result.folder.path
+    tab.value = 'installed'
+    await refreshInstalled()
+    await refreshFolderScan(false)
+    toast(`已识别 ${folderScan.value?.versions.filter(v => v.externalLauncher).length ?? 0} 个 OneClient 实例`, 'success')
+  } catch (error) { toast('绑定失败：' + errText(error), 'error') }
+  finally { folderBusy.value = false }
 }
 
 async function markCurrentDefault() {
@@ -624,7 +644,8 @@ async function onCleanup(id: string, folder: string) {
 /** 打开该版本的版本文件夹（versions/<id>） */
 async function openVersionFolder(v: InstalledVersion) {
   try {
-    await openDir('versions/' + v.id, v.folder)
+    if (v.externalLauncher) await window.kamucl.invoke('center:file', {id:v.id,folder:v.folder}, 'directory', '')
+    else await openDir('versions/' + v.id, v.folder)
   } catch (e) {
     toast('打开文件夹失败：' + errText(e), 'error')
   }
@@ -632,6 +653,7 @@ async function openVersionFolder(v: InstalledVersion) {
 
 /** 版本列表条目的主操作：直接用该版本启动游戏（与首页最近游戏卡片行为一致） */
 async function launchVersion(v: InstalledVersion) {
+  if (v.externalLauncher) { await openInstanceCenter(v); return }
   await selectInstance(v.id, v.folder)
   const folder = v.folder ?? store.settings?.activeFolder ?? store.settings?.gameDir
   if (instanceLaunchBusy(store.launchStates, v.id, folder)) return
@@ -674,7 +696,7 @@ function closeIsolationModal() {
 // ---------------- 管理快捷菜单 ----------------
 const manageMenu = reactive({ id: '', folder: '', top: 0, left: 0 })
 const menuVersion = computed(() => allInstalled.value.find(v => v.id === manageMenu.id && v.folder === manageMenu.folder))
-const loaderLabel = (v: InstalledVersion) => v.loader ? `${({fabric:'Fabric',forge:'Forge',neoforge:'NeoForge',quilt:'Quilt'} as Record<string,string>)[v.loader] || v.loader} ${v.loaderVersion || ''}`.trim() : '原版'
+const loaderLabel = (v: InstalledVersion) => v.externalLoaderName ? [v.externalLoaderName, v.loaderVersion].filter(Boolean).join(' ') : v.loader ? `${({fabric:'Fabric',forge:'Forge',neoforge:'NeoForge',quilt:'Quilt'} as Record<string,string>)[v.loader] || v.loader} ${v.loaderVersion || ''}`.trim() : '原版'
 let menuTrigger: HTMLElement | null = null
 function closeManageMenu() { manageMenu.id = ''; menuTrigger?.focus() }
 function trapMenuFocus(event: KeyboardEvent) {
@@ -1006,12 +1028,13 @@ async function confirmIsolation() {
           <SelectMenu
             class="folder-select"
             :model-value="installFolder"
-            :options="folders.map(f => ({ value: f.path, label: f.name + (f.isDefault ? '（默认）' : '') }))"
+            :options="folders.filter(f => !f.externalLauncher).map(f => ({ value: f.path, label: f.name + (f.isDefault ? '（默认）' : '') }))"
             :disabled="folderBusy || !folders.length"
             @change="chooseFolderPath"
           />
           <span class="muted folder-current-path" data-ui="download-location:game-path" :title="installFolder">{{ installFolder }}</span>
         </div>
+        <button class="btn btn-ghost btn-sm" data-ui="games:bind-oneclient" :disabled="folderBusy" @click="bindOneClient">绑定 OneClient</button>
         <button class="btn btn-ghost btn-sm folder-tools-trigger" :aria-expanded="folderToolsOpen" @click="folderToolsOpen = !folderToolsOpen">管理文件夹 <span class="muted">{{ folders.length }}</span></button>
       </div>
         <div v-if="folderToolsOpen" class="folder-manager-actions" @keydown.esc="folderToolsOpen = false">
@@ -1030,7 +1053,7 @@ async function confirmIsolation() {
             重命名
           </button>
           <button
-            v-if="currentFolder && !currentFolder.isDefault"
+            v-if="currentFolder && !currentFolder.isDefault && folderScan?.structure !== 'oneclient'"
             class="btn btn-ghost btn-sm"
             :disabled="folderBusy"
             @click="markCurrentDefault"
@@ -1216,14 +1239,14 @@ async function confirmIsolation() {
           >
             <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01Z" /></svg>
           </button>
-          <button class="inst-icon" title="更换实例图标" @click="openIconPicker(v.id, v.folder)">
+          <button class="inst-icon" :disabled="!!v.externalLauncher" title="更换实例图标" @click="openIconPicker(v.id, v.folder)">
             <img v-if="versionIconUrl(v)" :src="versionIconUrl(v)" alt="" />
             <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5Z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/></svg>
           </button>
           <div class="inst-names">
-            <button class="version-id instance-name" :title="displayVersionName(v) + '（点击改名）'" @click="openRenameFor(v.id, v.folder)">{{ displayVersionName(v) }}</button>
+            <button class="version-id instance-name" :disabled="!!v.externalLauncher" :title="displayVersionName(v)" @click="openRenameFor(v.id, v.folder)">{{ displayVersionName(v) }}</button>
             <div class="instance-meta">
-              <span>{{ v.mcVersion || '版本未知' }}</span><span>{{ loaderLabel(v) }}</span>
+              <span>{{ v.mcVersion || '版本未知' }}</span><span>{{ loaderLabel(v) }}</span><span v-if="v.externalLauncher" class="instance-category">OneClient</span>
               <span class="instance-directory" :title="v.folder">{{ folderShortName(v.folder) }}</span>
               <span v-if="categoryLabel(v)" class="instance-category" :title="categoryLabel(v)">{{ categoryLabel(v) }}</span>
               <span :title="v.gameDirectory || v.folder">{{ v.isolated ? '已隔离' : '共享目录' }}</span>
@@ -1234,7 +1257,8 @@ async function confirmIsolation() {
           <div class="instance-commands">
             <div class="row-actions">
               <button class="btn btn-ghost btn-sm" @click="openInstanceCenter(v)">管理</button>
-              <button v-if="v.incomplete" class="btn btn-ghost btn-sm installed-launch" :disabled="store.installing.has(v.id)" @click="onRetry(v.id, v.folder)">继续下载</button>
+              <span v-if="v.externalLauncher" class="muted">在 OneClient 启动</span>
+              <button v-else-if="v.incomplete" class="btn btn-ghost btn-sm installed-launch" :disabled="store.installing.has(v.id)" @click="onRetry(v.id, v.folder)">继续下载</button>
               <button v-else class="btn btn-ghost btn-sm installed-launch" :disabled="v.failed || instanceLaunchBusy(store.launchStates, v.id, v.folder ?? store.settings?.activeFolder ?? store.settings?.gameDir)" :title="v.failed ? '安装失败，请从更多菜单清理残留后重新安装' : '启动 ' + displayVersionName(v)" @click="launchVersion(v)">{{ instanceLaunchBusy(store.launchStates, v.id, v.folder) ? '启动中…' : '▶ 启动' }}</button>
               <button class="btn btn-ghost btn-sm instance-more" :aria-label="displayVersionName(v) + '的更多操作'" :aria-expanded="manageMenu.id === v.id && manageMenu.folder === v.folder" @click="openManageMenu($event, v.id, v.folder)">⋯</button>
             </div>
@@ -1255,12 +1279,12 @@ async function confirmIsolation() {
         <div v-if="menuVersion" class="instance-technical" tabindex="0"><strong>{{ displayVersionName(menuVersion) }}</strong><span>实例 ID：{{ menuVersion.id }}</span><span>绑定目录：{{ menuVersion.folder }}</span><span>游戏目录：{{ menuVersion.gameDirectory || menuVersion.folder }}</span></div>
         <button v-if="menuVersion" class="menu-item" @click="openVersionFolder(menuVersion); closeManageMenu()">打开实例文件夹</button>
         <button v-if="menuVersion" class="menu-item" @click="openInstanceCenter(menuVersion); closeManageMenu()">实例设置与详情</button>
-        <button v-if="menuVersion?.loader==='fabric' && !menuVersion.incomplete && !menuVersion.failed" class="menu-item" data-ui="games:fabric-loader" @click="fabricLoaderTarget={...menuVersion};closeManageMenu()">Fabric Loader 版本管理</button>
-        <button v-if="menuVersion?.loader==='fabric' && !menuVersion.incomplete && !menuVersion.failed" class="menu-item" data-ui="games:fabric-api" @click="fabricApiTarget={...menuVersion};closeManageMenu()">Fabric API 版本管理</button>
+        <button v-if="menuVersion?.loader==='fabric' && !menuVersion.externalLauncher && !menuVersion.incomplete && !menuVersion.failed" class="menu-item" data-ui="games:fabric-loader" @click="fabricLoaderTarget={...menuVersion};closeManageMenu()">Fabric Loader 版本管理</button>
+        <button v-if="menuVersion?.loader==='fabric' && !menuVersion.externalLauncher && !menuVersion.incomplete && !menuVersion.failed" class="menu-item" data-ui="games:fabric-api" @click="fabricApiTarget={...menuVersion};closeManageMenu()">Fabric API 版本管理</button>
         <label v-if="menuVersion" class="instance-category-field">所属分类<select class="select" data-ui="games:instance-category" :aria-label="displayVersionName(menuVersion) + '的所属分类'" :value="categoryOf(menuVersion)" :disabled="categoryBusy" @change="assignCategory(menuVersion, $event)"><option value="">未分类</option><option v-for="category in categories" :key="category.id" :value="category.id">{{ category.name }}</option></select></label>
         <p v-if="categoryError" class="error instance-category-error" role="alert">{{ categoryError }}</p>
-        <label v-if="menuVersion && !menuVersion.modpackName && !menuVersion.incomplete && !menuVersion.failed" class="menu-item"><input type="checkbox" :checked="!!menuVersion.isolated" :disabled="isoBusy === menuVersion.id" @change="onToggleIsolation(menuVersion, $event)" />实例隔离</label>
-        <button class="menu-item" @click="goManage('mods')">
+        <label v-if="menuVersion && !menuVersion.externalLauncher && !menuVersion.modpackName && !menuVersion.incomplete && !menuVersion.failed" class="menu-item"><input type="checkbox" :checked="!!menuVersion.isolated" :disabled="isoBusy === menuVersion.id" @change="onToggleIsolation(menuVersion, $event)" />实例隔离</label>
+        <button v-if="!menuVersion?.externalLauncher || menuVersion.modsDirectory" class="menu-item" @click="goManage('mods')">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5Z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/></svg>
           模组
         </button>
@@ -1272,6 +1296,7 @@ async function confirmIsolation() {
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
           光影包
         </button>
+        <template v-if="menuVersion && !menuVersion.externalLauncher">
         <button class="menu-item" @click="openRename">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
           重命名
@@ -1296,6 +1321,7 @@ async function confirmIsolation() {
           <button v-if="menuVersion.failed" class="menu-item error" @click="onCleanup(menuVersion.id, menuVersion.folder); closeManageMenu()">清理安装残留</button>
           <button v-else class="menu-item error" @click="removeModal.target = menuVersion; removeModal.open = true; closeManageMenu()">删除实例</button>
         </div>
+        </template>
       </div>
     </Teleport>
 

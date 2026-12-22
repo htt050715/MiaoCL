@@ -4,6 +4,7 @@ import type { FsEntry } from '../../shared/types'
 import type { VersionJson } from './versions'
 import { instanceDirectoryState } from './instances'
 import { logScope } from './launcherLog'
+import { findOneClientInstance, oneClientResourceDirectory } from './oneClientInstances'
 
 export const SELECT_RESOURCE_VERSION = '请先安装或选择一个游戏版本'
 export function requireResourceVersion(id: string): void {
@@ -15,6 +16,8 @@ export function requireResourceVersion(id: string): void {
 export async function resolveResourceDirectory(folder: string, id: string, kind: string): Promise<string> {
   requireResourceVersion(id)
   if (!folder || !['mods', 'resourcepacks', 'shaderpacks'].includes(kind)) throw new Error('资源目录无效，请重新选择游戏版本')
+  const external = findOneClientInstance(folder, id)
+  if (external) return oneClientResourceDirectory(external, kind)
   let json: VersionJson
   try { json = JSON.parse((await fs.promises.readFile(path.join(folder, 'versions', id, `${id}.json`), 'utf8')).replace(/^\uFEFF/, '')) }
   catch { throw new Error('所选游戏版本已移除或版本描述损坏，请到「游戏版本」页刷新或修复') }

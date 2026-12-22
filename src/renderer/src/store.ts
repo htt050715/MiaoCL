@@ -407,6 +407,7 @@ function isAutoInstanceId(v: InstalledVersion): boolean {
 
 /** 实际内容描述：`26.2 · NeoForge 21.1.0` / `26.2`（纯净版） */
 function contentDesc(v: InstalledVersion): string {
+  if (v.externalLauncher) return [v.mcVersion, v.externalLoaderName, v.loaderVersion, 'OneClient'].filter(Boolean).join(' · ')
   if (v.loader) {
     const cap = v.loader.charAt(0).toUpperCase() + v.loader.slice(1)
     return `${v.mcVersion} · ${cap}${v.loaderVersion ? ' ' + v.loaderVersion : ''}`
@@ -419,6 +420,7 @@ function contentDesc(v: InstalledVersion): string {
  * 自定义命名实例直接显示自定义名（如「机械动力生存」）。
  */
 export function displayVersionName(v: InstalledVersion): string {
+  if (v.externalName) return v.externalName
   if (!isAutoInstanceId(v)) return v.id
   return contentDesc(v)
 }
