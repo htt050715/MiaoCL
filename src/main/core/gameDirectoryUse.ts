@@ -9,6 +9,15 @@ const gradleMainClasses = [
   'worker.org.gradle.process.internal.worker.GradleWorkerMain',
   'org.gradle.wrapper.GradleWrapperMain'
 ]
+const minecraftMainClasses = [
+  'net.minecraft.client.main.Main',
+  'net.minecraft.launchwrapper.Launch',
+  'net.fabricmc.loader.impl.launch.knot.KnotClient',
+  'net.fabricmc.loader.launch.knot.KnotClient',
+  'org.quiltmc.loader.impl.launch.knot.KnotClient',
+  'cpw.mods.bootstraplauncher.BootstrapLauncher',
+  'net.neoforged.fml.loading.targets.CommonLaunchHandler'
+]
 let cached: { at: number; commands: string[] } | undefined
 
 export function invalidateGameDirectoryUseCache() {
@@ -30,9 +39,10 @@ function commandHasMainClass(command: string, mainClass: string): boolean {
   return new RegExp(`(?:^|[\\s"])${escaped}(?=$|[\\s"])`, 'i').test(command)
 }
 
-/** Distinguish Gradle JVMs from Minecraft clients using the same work directory. */
+/** Identify a real Minecraft client before treating its directory as busy. */
 export function commandUsesMinecraftGameDirectory(command: string, directory: string): boolean {
   if (gradleMainClasses.some((mainClass) => commandHasMainClass(command, mainClass))) return false
+  if (!minecraftMainClasses.some((mainClass) => commandHasMainClass(command, mainClass))) return false
   const gameDirectory = commandOption(command, 'gameDir')
   return !!gameDirectory && hasCommandOption(command, 'assetsDir') && samePath(gameDirectory, directory)
 }

@@ -11,21 +11,26 @@ function launchCommand(mainClass: string, gameDir = gameDirectory): string {
   return `java -cp minecraft.jar ${mainClass} --version 1.21.11 --gameDir "${gameDir}" --assetsDir "${assetDirectory}"`
 }
 
-test('Gradle JVMs do not count as a running client from directory arguments alone', () => {
-  const daemon = launchCommand('org.gradle.launcher.daemon.bootstrap.GradleDaemon')
-  const worker = launchCommand('worker.org.gradle.process.internal.worker.GradleWorkerMain')
-  const wrapper = launchCommand('org.gradle.wrapper.GradleWrapperMain')
-  assert.equal(commandUsesMinecraftGameDirectory(daemon, gameDirectory), false)
-  assert.equal(commandUsesMinecraftGameDirectory(worker, gameDirectory), false)
-  assert.equal(commandUsesMinecraftGameDirectory(wrapper, gameDirectory), false)
+test('Gradle JVMs do not count as a running client, even with directory arguments', () => {
+  const commands = [
+    'org.gradle.launcher.daemon.bootstrap.GradleDaemon',
+    'worker.org.gradle.process.internal.worker.GradleWorkerMain',
+    'org.gradle.wrapper.GradleWrapperMain'
+  ].map((mainClass) => launchCommand(mainClass))
+  for (const command of commands) assert.equal(commandUsesMinecraftGameDirectory(command, gameDirectory), false)
 })
 
-test('Minecraft vanilla, Fabric and Forge clients remain protected', () => {
+test('unknown Java tools do not count as Minecraft clients', () => {
+  assert.equal(commandUsesMinecraftGameDirectory(launchCommand('com.example.Tool'), gameDirectory), false)
+})
+
+test('Minecraft vanilla, Fabric, Forge and NeoForge clients remain protected', () => {
   for (const mainClass of [
     'net.minecraft.client.main.Main',
     'net.fabricmc.loader.impl.launch.knot.KnotClient',
     'net.minecraft.launchwrapper.Launch',
-    'cpw.mods.bootstraplauncher.BootstrapLauncher'
+    'cpw.mods.bootstraplauncher.BootstrapLauncher',
+    'net.neoforged.fml.loading.targets.CommonLaunchHandler'
   ]) {
     assert.equal(commandUsesMinecraftGameDirectory(launchCommand(mainClass), gameDirectory), true, mainClass)
   }
