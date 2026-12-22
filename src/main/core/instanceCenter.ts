@@ -44,13 +44,17 @@ export function centerContentTarget(target:InstanceTarget) {
   if(!fs.existsSync(dir))throw new Error('游戏目录尚未就绪，请先在 OneClient 完成实例安装')
   return {folder:external.folder,dir,target:{folder:external.folder,id:target.id},external}
 }
-export async function assertInstanceIdle(dir:string) {
+async function instanceRunningMessage(dir:string):Promise<string | undefined> {
   const running=getRunningVersionIds()
   for(const v of listAllInstalled().filter(v=>!v.externalLauncher&&running.has(v.id))){
     const j=withGameFolder(v.folder,()=>readVersionJson(v.id))
-    if(samePath(instanceDirectoryState(v.id,j,v.folder).path,dir))throw new Error('使用该目录的游戏正在运行，请退出游戏后重试')
+    if(samePath(instanceDirectoryState(v.id,j,v.folder).path,dir))return '使用该目录的游戏正在运行，请退出游戏后重试'
   }
-  if(await externalGameUsesDirectory(dir))throw new Error('另一个启动器的游戏正在使用此目录，请退出游戏后重试')
+  if(await externalGameUsesDirectory(dir))return '另一个启动器的游戏正在使用此目录，请退出游戏后重试'
+}
+export async function assertInstanceIdle(dir:string) {
+  const message = await instanceRunningMessage(dir)
+  if (message) throw new Error(message)
 }
 export async function playerRoots(dir:string,id:string,saves=true,screenshots=false) {
   const names=await fs.promises.readdir(dir)
@@ -60,11 +64,11 @@ export async function centerOverview(target:InstanceTarget):Promise<InstanceOver
   const content=centerContentTarget(target)
   if(content.external){
     const {external,dir}=content
-    let running=false;try{await assertInstanceIdle(dir)}catch{running=true}
+    const running=!!(await instanceRunningMessage(dir))
     return {target:content.target,directory:dir,shared:!external.isolated,name:external.externalName||target.id,mcVersion:external.mcVersion,loader:external.externalLoaderName,running,roots:[],externalLauncher:'oneclient',modsDirectory:external.modsDirectory,sharesPacks:!!external.sharedPacksDirectory}
   }
   const c=centerTarget(target),meta=withGameFolder(c.folder,()=>resolveInstanceMetadata(c.json,id=>{try{return readVersionJson(id)}catch{return undefined}}))
-  let running=false;try{await assertInstanceIdle(c.dir)}catch{running=true}
+  const running=!!(await instanceRunningMessage(c.dir))
   return {target:c.target,directory:c.dir,shared:!c.state.isolated,name:target.id,mcVersion:meta.mcVersion,loader:meta.loader,running,jvmArgs:typeof c.json._jvmArgs === 'string' ? c.json._jvmArgs : undefined,heapProfile:c.json._heapProfile,roots:await playerRoots(c.dir,target.id,true,true)}
 }
 export function setInstanceJvmArgs(target: InstanceTarget, value: string | null, profile?: HeapProfile): void {

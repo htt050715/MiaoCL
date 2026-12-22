@@ -8,7 +8,7 @@ export interface UpdateNote {
 
 /** 按版本倒序；latest 为当前版本 */
 export const updateNotes: UpdateNote[] = [
-  {"version":"1.1.44","date":"2026-12-23 01:08","changes":["修复：只有 Gradle 守护进程时不再误报 Minecraft 正在运行","修复：游戏目录占用判断必须匹配 Minecraft 已知启动入口、--gameDir 和 --assetsDir","兼容：继续保护 Vanilla、Fabric、Forge 和 NeoForge 客户端的模组与存档操作"]},
+  {"version":"1.1.44","date":"2026-12-08 01:34","changes":["修复：重启启动器时核对保存 PID 的 Minecraft 入口和实例目录，清理已退出或被 Gradle 等进程复用的记录，并跟踪恢复会话的实际退出","修复：实例管理中心显示真实的进程查询错误，避免查询超时被误报为游戏正在运行","兼容：校对 Vanilla、Fabric、Quilt、Forge 和 NeoForge 的客户端入口，中文目录使用 UTF-8 查询"]},
   {"version":"1.1.43","date":"2026-12-22 23:34","changes":["新增：游戏版本可绑定 OneClient 数据目录，直接管理实例的模组、存档、资源包和截图","新增：OneClient 存档支持导入、导出、备份和恢复；独立模组目录支持导入、启停和移入回收站","兼容：识别独立实例、默认共享目录和共享组，保留 OneClient 对启动配置和实例元数据的管理","修复：后台 Gradle JVM 即使命令行出现 --gameDir，也不会被误判为仍在运行的 Minecraft 客户端"]},
   {"version":"1.1.41","date":"2026-12-08 22:58","changes":["新增：实例管理中心可选择均衡 G1、省内存 G1 或分代 ZGC（试验），下次启动生效","兼容：分代 ZGC 会检查选用的 Java，无法启用时回退至均衡 G1，保留手动指定的回收器优先级"]},
   {"version":"1.1.40","date":"2026-12-08 22:22","changes":["优化：Minecraft 启动时由 Java 决定初始堆大小，Java 17 及以上的默认 G1 可在空闲时回收多余堆内存","修复：实例或全局 JVM 参数指定垃圾回收器时，遵循所选回收器，支持在 Java 21 使用分代 ZGC"]},

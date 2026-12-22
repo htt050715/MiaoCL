@@ -16,9 +16,11 @@ const minecraftMainClasses = [
   'net.fabricmc.loader.launch.knot.KnotClient',
   'org.quiltmc.loader.impl.launch.knot.KnotClient',
   'cpw.mods.bootstraplauncher.BootstrapLauncher',
-  'net.neoforged.fml.loading.targets.CommonLaunchHandler'
+  'cpw.mods.modlauncher.Launcher',
+  'net.neoforged.fml.startup.Client'
 ]
-let cached: { at: number; commands: string[] } | undefined
+interface JavaProcess { pid: number; command: string }
+let cached: { at: number; processes: JavaProcess[] } | undefined
 
 export function invalidateGameDirectoryUseCache() {
   cached = undefined
@@ -48,26 +50,45 @@ export function commandUsesMinecraftGameDirectory(command: string, directory: st
 }
 
 /** Keep process arguments in memory only. Never persist account tokens from command lines. */
-export async function externalGameUsesDirectory(directory: string): Promise<boolean> {
-  if (!cached || Date.now() - cached.at > 800) {
-    let stdout: string
-    if (process.platform === 'win32') {
-      const result = await execute(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          'Get-CimInstance Win32_Process -Filter "Name = \'java.exe\' OR Name = \'javaw.exe\'" | ForEach-Object { $_.CommandLine }'
-        ],
-        { encoding: 'utf8', windowsHide: true, timeout: 8000, maxBuffer: 4 * 1024 * 1024 }
-      )
-      stdout = result.stdout
-    } else {
-      const result = await execute('/bin/ps', ['-axo', 'command='], { encoding: 'utf8', timeout: 8000, maxBuffer: 4 * 1024 * 1024 })
-      stdout = result.stdout
-    }
-    cached = { at: Date.now(), commands: stdout.split(/\r?\n/) }
+async function javaProcesses(): Promise<JavaProcess[]> {
+  if (cached && Date.now() - cached.at <= 800) return cached.processes
+  let processes: JavaProcess[]
+  if (process.platform === 'win32') {
+    const result = await execute(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); ' +
+        '$ErrorActionPreference = "Stop"; ' +
+        'ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process -Filter "Name = \'java.exe\' OR Name = \'javaw.exe\'" | Select-Object ProcessId, CommandLine)'
+      ],
+      { encoding: 'utf8', windowsHide: true, timeout: 8000, maxBuffer: 4 * 1024 * 1024 }
+    )
+    const rows = JSON.parse(result.stdout)
+    processes = rows.map((row: { ProcessId: number; CommandLine: string | null }) => ({
+      pid: row.ProcessId,
+      command: row.CommandLine ?? ''
+    }))
+  } else {
+    const result = await execute('/bin/ps', ['-axo', 'pid=,command='], { encoding: 'utf8', timeout: 8000, maxBuffer: 4 * 1024 * 1024 })
+    processes = result.stdout.split(/\r?\n/).flatMap(line => {
+      const match = /^\s*(\d+)\s+(.+)$/.exec(line)
+      return match ? [{ pid: Number(match[1]), command: match[2] }] : []
+    })
   }
-  return cached.commands.some((command) => commandUsesMinecraftGameDirectory(command, directory))
+  cached = { at: Date.now(), processes }
+  return processes
+}
+
+export async function externalGameUsesDirectory(directory: string): Promise<boolean> {
+  return (await javaProcesses()).some(process => commandUsesMinecraftGameDirectory(process.command, directory))
+}
+
+/** A saved PID can have been reused by Gradle or another application. */
+export async function minecraftProcessUsesDirectory(pid: number, directory: string): Promise<boolean> {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || !directory) return false
+  const process = (await javaProcesses()).find(process => process.pid === pid)
+  return !!process && commandUsesMinecraftGameDirectory(process.command, directory)
 }

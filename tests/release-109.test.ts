@@ -35,10 +35,10 @@ test('launch: game process survives launcher exit via CreateProcessW detach + ru
   assert.match(gc, /export async function spawnGameProcess/)
   // 运行状态持久化与恢复保留
   assert.match(launch, /function persistRunningGame/)
-  assert.match(launch, /export function restoreRunningGame/)
+  assert.match(launch, /export async function restoreRunningGame/)
   assert.match(launch, /running-game\.json/)
-  // 存活探测
-  assert.match(launch, /process\.kill\(record\.pid, 0\)/)
+  // 持久化 PID 必须仍属于同一目录的 Minecraft。
+  assert.match(launch, /minecraftProcessUsesDirectory\(record\.pid, record\.effectiveGameDir\)/)
   const ipc = read('src/main/ipc.ts')
   assert.match(ipc, /boot:renderer-ready/)
   assert.match(ipc, /restoreRunningGame/)

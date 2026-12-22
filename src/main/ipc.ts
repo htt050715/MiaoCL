@@ -164,7 +164,7 @@ export function registerIpc(getWin: () => BrowserWindow | null): void {
     if (event.sender !== getWin()?.webContents) return
     const states = activeLaunchStates()
     for (const state of states) send(IPC_EVENT.launchState, state)
-    if (!states.length) launch.restoreRunningGame(state => send(IPC_EVENT.launchState, state))
+    if (!states.length) void launch.restoreRunningGame(state => send(IPC_EVENT.launchState, state))
   })
   ipcMain.handle(IPC.appearanceResetTheme, () => resetVisualTheme())
   ipcMain.handle(IPC.appearanceExportTheme, (_e, preview) => exportVisualTheme(preview?appearanceDraft.appearanceOnly(preview):undefined))

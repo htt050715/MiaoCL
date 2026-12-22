@@ -30,7 +30,8 @@ test('Minecraft vanilla, Fabric, Forge and NeoForge clients remain protected', (
     'net.fabricmc.loader.impl.launch.knot.KnotClient',
     'net.minecraft.launchwrapper.Launch',
     'cpw.mods.bootstraplauncher.BootstrapLauncher',
-    'net.neoforged.fml.loading.targets.CommonLaunchHandler'
+    'cpw.mods.modlauncher.Launcher',
+    'net.neoforged.fml.startup.Client'
   ]) {
     assert.equal(commandUsesMinecraftGameDirectory(launchCommand(mainClass), gameDirectory), true, mainClass)
   }

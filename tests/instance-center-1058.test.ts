@@ -15,7 +15,7 @@ async function harness(){
  fs.writeFileSync(path.join(dir,'source.jar'),'client');fs.writeFileSync(path.join(dir,'mods','a.jar.disabled'),'original');fs.writeFileSync(path.join(dir,'options.txt'),'lang:zh_cn');fs.writeFileSync(path.join(dir,'saves','world','region.mca'),'worlddata')
  const h:any={root,folder,other,user,dir,running:false,settings:{folders:[{path:folder,isDefault:true},{path:other}],activeFolder:folder,gameDir:folder}}
  const mocks:Record<string,string>={electron:'export const nativeImage={};export const app={getPath:(kind)=>kind==="temp"?h.root:h.user}',settings:'export const getSettings=()=>h.settings',launch:'export const getRunningVersionIds=()=>new Set(h.running?["source"]:[])',versions:`export const readVersionJson=id=>JSON.parse(fs.readFileSync(p.join(h.folder,'versions',id,id+'.json'),'utf8'));export const resolveVersionChain=id=>({merged:readVersionJson(id),baseId:id});export const clientJarPath=id=>p.join(h.folder,'versions',id,id+'.jar');export const listAllInstalled=()=>[{id:'source',folder:h.folder}]`}
- mocks.gameDirectoryUse='export const externalGameUsesDirectory=async()=>false'
+ mocks.gameDirectoryUse='export const externalGameUsesDirectory=async()=>{if(h.processError)throw new Error(h.processError);return !!h.externalRunning}'
  const result=await build({stdin:{contents:`export * from './src/main/core/instanceCenter';export * from './src/main/core/backupStore';export * from './src/main/core/changeProtection';export * from './src/main/core/modState';`,resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'cjs',plugins:[{name:'fixture',setup(b){b.onResolve({filter:/^(\.\/|electron$)/},a=>{const k=a.path.replace('./','');if(mocks[k])return {path:k,namespace:'fixture'}});b.onLoad({filter:/.*/,namespace:'fixture'},a=>({contents:`import fs from 'node:fs';import p from 'node:path';const h=globalThis.__centerFixture;${mocks[a.path]}`}))}}]})
  ;(globalThis as any).__centerFixture=h
  const module={exports:{} as any};new Function('require','module','exports',result.outputFiles[0].text)(createRequire(path.resolve('package.json')),module,module.exports)
@@ -64,4 +64,21 @@ test('1058 world restore defaults to a new copy and protects explicit overwrite'
 
 test('1058 running games and links outside an instance prevent backup without changing files',async()=>{
  const h=await harness();try{(globalThis as any).__centerFixture.running=true;await assert.rejects(()=>h.api.backupInstance({folder:h.folder,id:'source'}),/正在运行/);(globalThis as any).__centerFixture.running=false;const outside=path.join(h.root,'outside');fs.mkdirSync(outside);fs.writeFileSync(path.join(outside,'private.txt'),'untouched');fs.symlinkSync(outside,path.join(h.dir,'external'),process.platform==='win32'?'junction':'dir');await assert.rejects(()=>h.api.backupInstance({folder:h.folder,id:'source'}),/符号链接/);assert.equal(fs.readFileSync(path.join(outside,'private.txt'),'utf8'),'untouched');fs.unlinkSync(path.join(h.dir,'external'));assert.equal((await h.api.instanceBackups(h.dir).list()).length,0)}finally{h.cleanup()}
+})
+
+
+test('instance overview reports process query failures without inventing a running game', async () => {
+ const h=await harness()
+ try {
+  const fixture=(globalThis as any).__centerFixture
+  const target={folder:h.folder,id:'source'}
+  fixture.processError='进程查询超时'
+  await assert.rejects(()=>h.api.centerOverview(target),/进程查询超时/)
+  await assert.rejects(()=>h.api.assertInstanceIdle(h.dir),/进程查询超时/)
+  fixture.processError=undefined
+  assert.equal((await h.api.centerOverview(target)).running,false)
+  fixture.externalRunning=true
+  assert.equal((await h.api.centerOverview(target)).running,true)
+  await assert.rejects(()=>h.api.assertInstanceIdle(h.dir),/正在使用/)
+ } finally {h.cleanup()}
 })

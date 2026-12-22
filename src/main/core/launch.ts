@@ -20,6 +20,7 @@ import { reuseExternalRuntimeLibraries } from './externalRuntime'
 import { repairNeoRuntime } from './loaders'
 import { pathIdentity } from './folderPaths'
 import { GameSession } from './gameSession'
+import { minecraftProcessUsesDirectory } from './gameDirectoryUse'
 import { upgradeInstalledBridge } from './bridgeUpgrade'
 import { app, screen } from 'electron'
 import AdmZip from 'adm-zip'
@@ -201,36 +202,79 @@ function runningGameFile(): string {
   return path.join(app.getPath('userData'), 'running-game.json')
 }
 
+let restoredGameTimer: ReturnType<typeof setTimeout> | undefined
+
 function persistRunningGame(record: RunningGameRecord): void {
+  clearTimeout(restoredGameTimer)
   try {
     fs.writeFileSync(runningGameFile(), JSON.stringify(record, null, 2), 'utf-8')
   } catch { /* 写入失败不影响启动 */ }
 }
 
 function clearRunningGame(): void {
+  clearTimeout(restoredGameTimer)
   try {
     fs.rmSync(runningGameFile(), { force: true })
   } catch { /* 忽略 */ }
 }
 
+/** Recheck restored processes without taking ownership of them or sending signals. */
+function watchRestoredGame(record: RunningGameRecord, snapshot: string, onState: OnState): void {
+  clearTimeout(restoredGameTimer)
+  restoredGameTimer = setTimeout(async () => {
+    const isCurrent = () => {
+      try { return !gameSession.busy && fs.readFileSync(runningGameFile(), 'utf-8') === snapshot }
+      catch { return false }
+    }
+    if (!isCurrent()) return
+    let running: boolean
+    try { running = await minecraftProcessUsesDirectory(record.pid, record.effectiveGameDir) }
+    catch {
+      if (isCurrent()) watchRestoredGame(record, snapshot, onState)
+      return
+    }
+    if (!isCurrent()) return
+    if (running) {
+      watchRestoredGame(record, snapshot, onState)
+      return
+    }
+    clearRunningGame()
+    if (lastLaunch?.pid === record.pid) lastLaunch.endedAt = new Date().toISOString()
+    onState({ status: 'exited', text: '游戏进程已退出' })
+  }, 3000)
+  restoredGameTimer.unref()
+}
+
 /**
  * 重开启动器时恢复运行中游戏的状态显示：
- * 读取上次的运行记录，校验进程存活；存活则恢复 launchState=running + lastLaunch 上下文。
+ * 读取上次的运行记录，校验 PID 对应 Minecraft 入口及相同游戏目录；存活则恢复 launchState=running + lastLaunch 上下文。
  * 进程句柄不重建（detached 后无法重连 stdio），日志从游戏目录 logs/latest.log 读取。
  */
-export function restoreRunningGame(onState: (s: LaunchState) => void): RunningGameRecord | null {
+export async function restoreRunningGame(onState: (s: LaunchState) => void): Promise<RunningGameRecord | null> {
   let record: RunningGameRecord | null = null
+  let snapshot: string
   try {
-    const raw = JSON.parse(fs.readFileSync(runningGameFile(), 'utf-8'))
-    if (Number.isInteger(raw?.pid) && raw.pid > 0 && typeof raw.versionId === 'string') record = raw
+    snapshot = fs.readFileSync(runningGameFile(), 'utf-8')
+    const raw = JSON.parse(snapshot)
+    if (Number.isSafeInteger(raw?.pid) && raw.pid > 0 && typeof raw.versionId === 'string' && typeof raw.effectiveGameDir === 'string' && raw.effectiveGameDir) record = raw
   } catch {
     return null
   }
   if (!record) return null
+  let matches: boolean
   try {
-    process.kill(record.pid, 0) // 存活探测（不杀进程）
+    matches = await minecraftProcessUsesDirectory(record.pid, record.effectiveGameDir)
   } catch {
-    clearRunningGame() // 残留记录：进程已不在
+    // Keep the record for a later retry. Query failures do not establish a running game.
+    launchLog.warn('暂时无法核对上次游戏的进程身份，未恢复运行状态')
+    return null
+  }
+  // A new launch or another renderer-ready event may have replaced the record while awaiting CIM.
+  try {
+    if (gameSession.busy || fs.readFileSync(runningGameFile(), 'utf-8') !== snapshot) return null
+  } catch { return null }
+  if (!matches) {
+    clearRunningGame()
     return null
   }
   // 恢复到当前会话的状态跟踪
@@ -243,6 +287,7 @@ export function restoreRunningGame(onState: (s: LaunchState) => void): RunningGa
     pid: record.pid
   }
   onState({ status: 'running', text: '检测到正在运行的游戏（启动器重启后恢复）' })
+  watchRestoredGame(record, snapshot, onState)
   return record
 }
 

@@ -217,3 +217,5 @@ import './community-search-ipc123.test'
 import './community-progressive-renderer123.test'
 import './oneclient-instances.test'
 import './game-directory-use.test'
+
+import './running-game-restore.test'
